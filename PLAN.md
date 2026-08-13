@@ -1,0 +1,3231 @@
+# REAPER Natural-Language Production OS — PLAN.md
+
+## 0. Project Definition
+
+This project is not just an AI assistant that can click buttons in REAPER.
+
+The goal is to build a **Natural-Language Music Production Operating System** on top of REAPER.
+
+The user should be able to create, edit, arrange, mix, master, design sounds, control effects, synthesize new audio effects, analyze, and iterate on music through conversation while retaining the full power and editability of a real DAW project.
+
+The core experience should eventually look like this:
+
+```text
+User records guitar in REAPER
+
+"Make drums that fit this guitar."
+
+→ Analyze the selected guitar audio
+→ Detect tempo / beat / groove / dynamics / phrase structure
+→ Generate a drum arrangement
+→ Create MIDI or audio in REAPER
+
+"Add a bassline that follows the guitar but leaves space."
+
+→ Analyze harmony + rhythm
+→ Generate bass
+→ Insert it into the project
+
+"Make the chorus bigger."
+
+→ Understand song structure
+→ Modify arrangement + automation + mix
+
+"The kick and bass are fighting."
+
+→ Analyze low-end interaction
+→ Propose or execute corrective mix / arrangement actions
+
+"Make the mix warmer and push the guitar slightly backward."
+
+→ Analyze the current mix
+→ Apply high-level mix intent
+→ Execute deterministic plugin / routing / automation operations
+
+"Make this guitar more dreamy and washed out."
+
+→ Inspect the guitar track, FX chain, and audio
+→ Create a high-level sound / effect intent
+→ Choose available plugins by capability
+→ Build or modify an FX chain and automation
+→ Verify the resulting REAPER state
+
+"Master this for streaming, but keep it dynamic."
+
+→ Render
+→ Analyze loudness / peaks / spectral balance / width
+→ Apply mastering plan
+→ Render again
+→ Verify result
+
+"Undo that."
+
+→ Restore the previous logical agent transaction
+```
+
+The system should feel less like an AI chatbot attached to REAPER and more like a programmable music-production layer where:
+
+**Natural Language + Current Project + Recorded Audio/MIDI → Musical and Sonic Understanding → Production Decisions → Deterministic REAPER Actions**
+
+---
+
+# 1. Product Principles
+
+## 1.1 REAPER is the execution engine
+
+REAPER owns:
+
+- project timeline
+- audio playback
+- recording
+- tracks
+- media items
+- takes
+- MIDI
+- plugins
+- routing
+- automation
+- transport
+- rendering
+
+The AI system sits above REAPER.
+
+## 1.2 The LLM must not directly control raw REAPER APIs
+
+Never design the normal runtime path as:
+
+```text
+User
+→ LLM
+→ generated arbitrary C++
+→ compile
+→ immediately execute inside REAPER
+```
+
+The same ban applies to arbitrary generated JSFX, Faust, or other executable DSP source as the primary LLM output.
+
+Instead use:
+
+```text
+User Intent
+→ Agent Plan
+→ High-Level Production IR
+→ Deterministic Command IR
+→ Validation
+→ C++ REAPER Executor
+→ State Verification
+```
+
+Custom effects add one more deterministic IR, not a compiler escape hatch:
+
+```text
+Sound Intent
+→ DSP Intent
+→ DSP Graph / DSP IR
+→ Validation
+→ Effect Backend / Compiler
+→ JSFX (first) or later native / VST3 / CLAP
+→ REAPER Command IR
+→ C++ Executor
+```
+
+## 1.3 REAPER state is the source of truth
+
+The LLM must never rely on memory alone for project state.
+
+Before modifying important objects, the system must be able to inspect:
+
+- current tracks
+- items
+- MIDI
+- FX
+- routing
+- automation
+- markers / regions
+- tempo / time signature
+- selected objects
+- transport
+- project length
+- logical song sections
+
+## 1.4 Audio understanding is a first-class subsystem
+
+Audio analysis is not an optional future extra.
+
+The system should eventually understand user-recorded material well enough to support workflows such as:
+
+- guitar → drums
+- guitar → bass
+- guitar → full arrangement
+- vocal → harmony
+- humming → melody + chords
+- reference audio → arrangement / mix characteristics
+- existing mix → mix diagnosis
+- existing FX chain → effect / space / timbre diagnosis
+- recorded guitar → custom distortion / saturation design
+- rendered master → mastering verification
+
+## 1.5 Musical intent must remain higher-level than DAW operations
+
+Examples:
+
+```text
+IncreaseSectionEnergy
+ReduceMasking
+MoveInstrumentBackward
+MakeDreamier
+CreateTelephoneEffect
+AddTransition
+SimplifyBassline
+CreateDrumAccompaniment
+MasterForStreaming
+```
+
+These should compile into lower-level deterministic operations.
+
+Natural-language sound descriptions must not map directly to hard-coded plugin parameters.
+
+Wrong:
+
+```text
+"Make this guitar more distant"
+→ set Valhalla decay = 6.0
+```
+
+Right:
+
+```text
+"Make this guitar more distant"
+→ MoveInstrumentBackward { target: guitar, amount: 0.6 }
+→ Effect Planner chooses among level / EQ / reverb send / pre-delay / stereo / available FX
+→ Plugin / FX Chain Plan + Automation Plan
+→ REAPER Command IR
+→ C++ Executor
+```
+
+## 1.6 Every meaningful AI change should be inspectable and reversible
+
+Support:
+
+- plan
+- execute
+- verify
+- undo
+- redo
+- history
+- variations
+- snapshots / versions later
+
+---
+
+# 2. Target Architecture
+
+```text
+┌────────────────────────────────────────────────────────────┐
+│                         FRONTEND                           │
+│                                                            │
+│ Chat / Command Input                                       │
+│ Project Context                                            │
+│ Track / Section Selection                                  │
+│ Waveform / Analysis                                        │
+│ Agent Plan                                                 │
+│ Execute / Undo / Redo                                      │
+│ Variations                                                 │
+│ Mix / FX / Master Suggestions                              │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│                  CONVERSATIONAL AGENT                      │
+│                                                            │
+│ Intent Understanding                                       │
+│ Context Resolution                                         │
+│ Planning                                                   │
+│ Tool Selection                                             │
+│ Transaction Scope                                          │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+             ┌───────────────┼─────────────────┐
+             ▼               ▼                 ▼
+┌────────────────┐  ┌─────────────────┐  ┌─────────────────┐
+│ Project State  │  │ Audio / MIR     │  │ Conversation    │
+│ Understanding  │  │ Understanding   │  │ Context         │
+└───────┬────────┘  └────────┬────────┘  └────────┬────────┘
+        │                    │                    │
+        └────────────────────┴────────────┬───────┘
+                                         ▼
+┌────────────────────────────────────────────────────────────┐
+│                 PRODUCTION PLANNING LAYER                  │
+│                                                            │
+│ Composition                                                │
+│ Arrangement                                                │
+│ Accompaniment                                              │
+│ Sound Design / Effects                                     │
+│ Mixing                                                     │
+│ Mastering                                                  │
+│ Transformations                                            │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│               HIGH-LEVEL PRODUCTION IR                     │
+│                                                            │
+│ CreateSection                                              │
+│ CreateChordProgression                                     │
+│ CreateDrumAccompaniment                                    │
+│ GenerateBassline                                           │
+│ IncreaseSectionEnergy                                      │
+│ ReduceMasking                                              │
+│ MoveInstrumentBackward                                     │
+│ MakeDreamier                                               │
+│ CreateTelephoneEffect                                      │
+│ SynthesizeCustomEffect                                     │
+│ MasterForStreaming                                         │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│                    COMMAND COMPILER                        │
+│                                                            │
+│ High-level intent → deterministic REAPER commands          │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│                  REAPER COMMAND IR                         │
+│                                                            │
+│ CreateTrack                                                │
+│ CreateMidiItem                                             │
+│ InsertMidiNotes                                            │
+│ InsertFX                                                   │
+│ SetFXParameter                                             │
+│ CreateSend                                                 │
+│ CreateAutomation                                           │
+│ CreateRegion                                               │
+│ Render                                                     │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+┌────────────────────────────────────────────────────────────┐
+│                    C++ REAPER CORE                         │
+│                                                            │
+│ Validation                                                 │
+│ Stable IDs                                                 │
+│ Transactions                                               │
+│ Main-thread Execution                                      │
+│ Undo Integration                                           │
+│ State Inspection                                           │
+│ Structured Results                                         │
+└────────────────────────────┬───────────────────────────────┘
+                             │
+                             ▼
+                         ┌────────┐
+                         │ REAPER │
+                         └───┬────┘
+                             │
+                             ▼
+                       Render / State
+                             │
+                             ▼
+                    Audio / State Analysis
+                             │
+                             └──────────────► Agent
+```
+
+---
+
+# 3. Major Subsystems
+
+## 3.1 REAPER Control Engine
+
+Primary language: C++
+
+Responsibilities:
+
+- REAPER extension integration
+- project access
+- track access
+- item / take access
+- MIDI access
+- FX manipulation
+- routing
+- automation
+- transport
+- markers / regions
+- rendering
+- undo integration
+- transaction execution
+- safe command dispatch
+- stable object references
+- state inspection
+
+The C++ layer should remain deterministic and should not contain LLM reasoning.
+
+---
+
+## 3.2 Project Understanding Engine
+
+Produces a canonical structured representation of the current REAPER project.
+
+Example responsibilities:
+
+- project tempo / meter
+- track list
+- track names and IDs
+- item positions
+- MIDI notes
+- FX chains
+- FX order
+- enabled / bypassed FX
+- FX parameters and current values
+- FX automation
+- routing
+- sends / buses
+- automation
+- selected tracks / items
+- regions / markers
+- project duration
+- transport state
+- logical sections
+
+Example:
+
+```json
+{
+  "project": {
+    "tempo": 92,
+    "timeSignature": "4/4"
+  },
+  "tracks": [
+    {
+      "id": "track_1a2b",
+      "name": "Guitar",
+      "items": [],
+      "fx": [
+        {
+          "id": "fx_3c4d",
+          "index": 0,
+          "pluginId": "plugin_reaeq",
+          "name": "ReaEQ",
+          "enabled": true,
+          "parameters": [
+            {
+              "id": "param_gain_band2",
+              "name": "Gain",
+              "value": -2.5
+            }
+          ]
+        }
+      ],
+      "sends": []
+    }
+  ],
+  "sections": [
+    {
+      "id": "section_chorus_1",
+      "type": "chorus",
+      "startBar": 33,
+      "lengthBars": 16
+    }
+  ]
+}
+```
+
+The first inspector milestone may return only tracks. FX chain, parameter, send, and automation export are required before sound-design execution, not before the first create-track slice.
+
+---
+
+## 3.3 Plugin Registry / Capability Model
+
+The Agent must not assume a specific third-party plugin is installed.
+
+Long-term, the system inspects what REAPER can actually load and describes each plugin by capabilities rather than by a hard-coded brand mapping.
+
+Conceptual object:
+
+```text
+Plugin
+
+- stable ID
+- name
+- vendor
+- type
+- capabilities
+- parameters
+- presets if accessible
+- supported automation
+```
+
+Example capabilities:
+
+```text
+ReaEQ
+→ eq
+→ filtering
+→ tone shaping
+→ masking reduction
+
+Valhalla VintageVerb
+→ reverb
+→ space
+→ depth
+→ ambience
+
+ReaDelay
+→ delay
+→ echo
+→ rhythmic space
+
+ReaVerbate / stock reverb
+→ reverb
+→ space
+→ ambience
+```
+
+The Effect Planner should choose an appropriate available plugin for an intent.
+
+If the user names a plugin ("Use Valhalla VintageVerb"), that is a planner constraint, not a raw-API escape hatch. If the plugin is missing, the system should fail clearly or fall back to another plugin with the same capability, depending on the request.
+
+Do not attempt to catalog every plugin in the world. The registry is the set of plugins actually available in this REAPER install, plus a small capability map that can grow.
+
+---
+
+# 4. Audio / MIR Understanding Engine
+
+This subsystem analyzes audio or rendered project material and converts it into structured musical context.
+
+It may initially be implemented outside C++ if Python provides faster access to MIR / ML tooling.
+
+Potential analysis modules:
+
+```text
+TempoDetector
+BeatTracker
+DownbeatTracker
+OnsetDetector
+PitchTracker
+KeyDetector
+ChordDetector
+LoudnessAnalyzer
+DynamicsAnalyzer
+SpectralAnalyzer
+GrooveAnalyzer
+TimbreAnalyzer
+PhraseDetector
+SectionDetector
+StereoAnalyzer
+PhaseAnalyzer
+EmbeddingExtractor
+```
+
+Canonical result concept:
+
+```text
+AudioAnalysisResult
+
+- estimated BPM
+- meter
+- beats
+- downbeats
+- onsets
+- pitch / notes
+- key
+- chord events
+- phrase boundaries
+- section boundaries
+- dynamics
+- spectral profile
+- groove profile
+- stereo profile
+- confidence values
+```
+
+All analysis results should include confidence where appropriate.
+
+Do not silently present uncertain analysis as fact.
+
+---
+
+# 5. Reference-Aware Generation
+
+A major long-term capability is generating new material from existing recorded material.
+
+## 5.1 Guitar → Drums
+
+User:
+
+```text
+"Make drums that fit this guitar."
+```
+
+Pipeline:
+
+```text
+Selected Guitar Item
+→ Audio Access / Render
+→ Tempo / Beat Analysis
+→ Onset Analysis
+→ Groove Analysis
+→ Phrase / Dynamics Analysis
+→ Drum Accompaniment Planner
+→ Drum Pattern
+→ MIDI
+→ REAPER
+```
+
+The generated drums should be able to react to:
+
+- guitar attack pattern
+- rhythmic density
+- accents
+- phrase endings
+- dynamic contour
+- section energy
+- swing / timing feel
+
+## 5.2 Guitar → Bass
+
+Analyze:
+
+- pitch / chords
+- harmonic rhythm
+- groove
+- accents
+- phrase boundaries
+
+Generate bass that can:
+
+- follow roots
+- lock with guitar
+- lock with kick
+- create counter-rhythm
+- leave space
+- vary by section
+
+## 5.3 Vocal / Hum → Harmony
+
+Pipeline:
+
+```text
+Recorded Vocal / Hum
+→ Pitch Tracking
+→ Note Segmentation
+→ Key Estimation
+→ Melody Representation
+→ Harmonization
+→ Chord Progression
+→ MIDI / Instrument Tracks
+```
+
+## 5.4 Existing Arrangement → New Parts
+
+Example:
+
+```text
+"Add a second guitar that complements the current one."
+```
+
+The system should inspect both project state and musical content before generating.
+
+---
+
+# 6. Music Representation
+
+Create explicit musical domain objects.
+
+## Note
+
+```text
+pitch
+velocity
+start
+duration
+channel
+articulation
+```
+
+## Chord
+
+```text
+root
+quality
+extensions
+inversion
+voicing
+```
+
+## Scale / Key
+
+```text
+root
+mode
+pitch classes
+```
+
+## Rhythm Pattern
+
+```text
+grid
+events
+velocity
+swing
+probability
+microtiming
+```
+
+## Phrase
+
+```text
+start
+length
+motif
+energy
+variation source
+```
+
+## Section
+
+```text
+id
+type
+start
+length
+energy
+harmony
+instrumentation
+```
+
+---
+
+# 7. Musical Timeline
+
+The system should support:
+
+- seconds
+- beats
+- bars
+- PPQ
+- REAPER project time
+
+Music-oriented commands should use musical positions whenever possible.
+
+Example:
+
+```json
+{
+  "bar": 17,
+  "beat": 1,
+  "tick": 0
+}
+```
+
+The engine performs conversion.
+
+---
+
+# 8. High-Level Production IR
+
+The Agent should prefer high-level structured operations.
+
+## Composition
+
+```text
+CreateChordProgression
+CreateMelody
+CreateBassline
+CreateDrumPattern
+CreateArpeggio
+HarmonizeMelody
+GenerateVariation
+```
+
+## Arrangement
+
+```text
+CreateSection
+DuplicateSection
+TransformSection
+IncreaseSectionEnergy
+DecreaseSectionEnergy
+AddTransition
+CreateBuildUp
+CreateDrop
+SimplifyArrangement
+AddLayer
+RemoveLayer
+```
+
+## Accompaniment
+
+```text
+CreateDrumAccompaniment
+CreateBassAccompaniment
+CreateHarmonyAccompaniment
+CreateCounterMelody
+FollowReferenceGroove
+```
+
+## Mixing
+
+Mix-balance and relative placement. These intents may also be emitted by Sound Design; they still compile through the same Command IR.
+
+```text
+BalanceTracks
+ReduceMasking
+AdjustEQ
+ControlDynamics
+CompressTrack
+SetPan
+AdjustStereoWidth
+MoveInstrumentForward
+MoveInstrumentBackward
+IncreaseWarmth
+IncreaseClarity
+ReduceHarshness
+CreateBus
+CreateSend
+SidechainCompress
+AutomateVolume
+AutomateFX
+GlueBus
+```
+
+## Sound Design / Effects
+
+Creative timbre, space, FX-chain construction, and effect automation. Natural language lands here as structured intent, not as plugin-parameter dumps.
+
+```text
+MakeDarker
+MakeBrighter
+MakeWarmer
+MakeColder
+MakeDreamier
+MakeLoFi
+AddMovement
+AddTexture
+MoveForward
+MoveBackward
+IncreaseReverb
+IncreaseDistortion
+IncreaseWidth
+ReduceHarshness
+SoftenTransients
+CreateTelephoneEffect
+CreateUnderwaterEffect
+CreateReverseReverb
+CreateBuildUpEffect
+SetNamedPluginConstraint
+CopyFxChain
+SynthesizeCustomEffect
+SetEffectMacro
+SaveGeneratedEffect
+VaryGeneratedEffect
+```
+
+## Mastering
+
+```text
+AnalyzeMaster
+BalanceSpectrum
+ControlLowEnd
+ControlDynamics
+IncreaseLoudness
+LimitTruePeak
+AdjustStereoImage
+MasterForStreaming
+CreateDynamicMaster
+CreateLoudMaster
+```
+
+These operations compile into deterministic lower-level commands.
+
+---
+
+# 9. Mixing Engine
+
+Mixing should not be treated as a collection of fixed plugin recipes.
+
+The Mixing Engine should combine:
+
+```text
+Current Project State
++
+Audio Analysis
++
+User Intent
++
+Production Context
+```
+
+Example:
+
+```text
+"The guitar is too forward. Make the vocal clearer."
+```
+
+Possible interpretation:
+
+```text
+MoveInstrumentBackward(guitar)
+IncreaseClarity(vocal)
+```
+
+The Mixing Engine can then decide whether to use:
+
+- level
+- EQ
+- compression
+- saturation
+- reverb
+- delay
+- stereo positioning
+- automation
+- arrangement changes
+
+A mix problem may sometimes be better solved at the arrangement level.
+
+Example:
+
+```text
+Kick/Bass conflict
+→ EQ solution
+or
+→ sidechain solution
+or
+→ octave / note-duration change
+or
+→ rhythmic arrangement change
+```
+
+The architecture must allow cross-layer solutions.
+
+Sound-design requests are not Mixing Engine recipes with different adjectives.
+
+- Mixing owns balance, masking, buses, relative level, and "this is too loud / too forward in the mix."
+- Sound Design owns timbre, space, FX-chain construction, named-plugin constraints, creative effects, and (later) custom DSP synthesis.
+- Shared intents such as `MoveInstrumentBackward` or `IncreaseWidth` may be produced by either engine.
+- A single compilation path turns those intents into Plugin / FX Chain / Automation plans, and later into DSP graphs when no installed plugin is sufficient.
+- Do not maintain two independent hard-coded plugin-parameter tables for the same intent.
+
+---
+
+# 10. Sound Design / Effects Engine
+
+Sound design and effects control are a first-class production domain, equal to composition, arrangement, mixing, and mastering.
+
+The user should be able to say things like:
+
+```text
+"Make this guitar more dreamy and washed out."
+"Push the guitar farther back."
+"Make the vocal sound like it's coming through a telephone."
+"Add distortion, chorus, delay, then reverb to this guitar."
+"Use Valhalla VintageVerb and set the decay to around 6 seconds."
+"Increase the reverb gradually during the last 4 bars before the chorus."
+"Only add delay to the last word of the vocal phrase."
+"Make the guitar slowly become more broken and unstable during the bridge."
+"Copy the effect chain from Guitar 1 to Guitar 2, but add slightly more distortion."
+"Make this sound darker / warmer / wider / more distant / more lo-fi."
+"Create an effect where every guitar attack slightly bends downward in pitch and the delay slowly melts away like damaged tape."
+"Make a reverb whose decay becomes shorter when the input gets louder."
+"Create a broken cassette effect with irregular wow/flutter, saturation, dropouts, and filtered noise."
+"Whenever the kick hits, make the guitar temporarily sound underwater."
+"Design a custom distortion specifically for this recorded guitar tone."
+```
+
+## 10.1 Compilation path
+
+Natural-language FX talk must not jump to raw plugin knobs, and it must not jump to generated C++ or generated JSFX source.
+
+There are two long-term realization paths after the same Sound Intent:
+
+```text
+Sound Intent
+     │
+     ├── Existing Effect Path
+     │      ↓
+     │   Plugin Registry
+     │      ↓
+     │   VST / VST3 / CLAP / JSFX already installed
+     │      ↓
+     │   FX Chain Plan + Automation Plan
+     │
+     └── Custom Effect Synthesis Path
+            ↓
+         DSP Intent
+            ↓
+         DSP Graph / DSP IR
+            ↓
+         Validation
+            ↓
+         Effect Backend / Compiler
+            ↓
+         JSFX initially
+            ↓
+         Native DSP / VST3 / CLAP later
+            ↓
+         insert into REAPER
+```
+
+The Effect Planner chooses the path. Prefer an installed plugin when capability + quality are enough. Synthesize a custom effect when the user asks to create a new effect, when no installed plugin matches, or when the behavior is audio-reactive / unique.
+
+Both paths still end in REAPER Command IR. The LLM never ships executable DSP.
+
+The existing-plugin specialization remains:
+
+```text
+Natural Language
+→ Sound / Effect Intent
+→ Effect Planner
+→ Plugin / FX Chain Plan
+→ Automation Plan
+→ REAPER Command IR
+→ C++ Executor
+```
+
+This is a specialization of the global pipeline:
+
+```text
+User Intent
+→ Agent Plan
+→ High-Level Production IR
+→ Command Compiler
+→ Deterministic Command IR
+→ Validation
+→ C++ REAPER Executor
+→ State Verification
+```
+
+The Effect Planner is the compiler for sound-design Production IR. It is not allowed to emit arbitrary REAPER API names or generated C++.
+
+Example:
+
+```text
+"Make the guitar more distant"
+
+→ MoveInstrumentBackward {
+    target: guitar,
+    amount: 0.6
+  }
+
+→ Effect Planner inspects:
+    current guitar FX
+    sends
+    available plugins
+    audio / mix context if needed
+
+→ may adjust some combination of:
+    track level
+    EQ / high-frequency content
+    reverb send
+    pre-delay
+    stereo position
+    other available spatial effects
+```
+
+An explicit chain request is still compiled, not executed as a string of API calls:
+
+```text
+"Add distortion, chorus, delay, then reverb to this guitar."
+
+→ FX Chain Plan:
+    insert distortion-capable plugin
+    insert chorus-capable plugin
+    insert delay-capable plugin
+    insert reverb-capable plugin
+    preserve order
+
+→ Command IR:
+    InsertFX / ReorderFX / SetFXParameter / ...
+```
+
+A named-plugin request is a constraint on the planner:
+
+```text
+"Use Valhalla VintageVerb and set the decay to around 6 seconds."
+
+→ SetNamedPluginConstraint { plugin: Valhalla VintageVerb }
+→ IncreaseReverb or SetReverbDecay { approxSeconds: 6 }
+→ if the plugin is installed: insert or reuse it, set the decay-related parameter
+→ if not: structured error or capability fallback, never a guessed hidden mapping
+```
+
+## 10.2 Sound / Effect Intent
+
+High-level sonic operations. Amounts should be structured (normalized or musical), not plugin-native units, until the planner binds a real parameter.
+
+```text
+MakeDarker
+MakeBrighter
+MakeWarmer
+MakeColder
+MakeDreamier
+MakeLoFi
+AddMovement
+AddTexture
+MoveForward
+MoveBackward
+IncreaseReverb
+IncreaseDistortion
+IncreaseWidth
+ReduceHarshness
+SoftenTransients
+CreateTelephoneEffect
+CreateUnderwaterEffect
+CreateReverseReverb
+CreateBuildUpEffect
+```
+
+## 10.3 Effect Planner outputs
+
+Before Command IR, the planner should produce inspectable artifacts:
+
+```text
+FxChainPlan
+
+- target track / item / take
+- plugins to insert, reuse, bypass, or remove
+- order
+- capability used for each slot
+- named-plugin constraints
+- parameter intents (still high-level until bound)
+
+AutomationPlan
+
+- target FX or send parameters
+- musical range (bars / beats / section / phrase)
+- shape (linear, rising, only-in-range, hold)
+- existing automation policy (replace / overlay)
+```
+
+These plans are part of the agent transaction and must be undoable as one logical change.
+
+## 10.4 Effect automation
+
+Natural language must support time- and section-aware FX automation, using the musical timeline and section model.
+
+```text
+"Increase reverb into the chorus."
+"Make the delay feedback rise during the final two bars."
+"Only use the effect in the bridge."
+"Increase the reverb gradually during the last 4 bars before the chorus."
+"Only add delay to the last word of the vocal phrase."
+```
+
+Phrase-local requests depend on audio / MIR (onset, phrase boundary, vocal segmentation) plus item or envelope targeting. Until that analysis exists, the engine should not pretend it can isolate "the last word."
+
+## 10.5 Relationship to other engines
+
+### Composition
+
+Composition creates musical material. Sound Design does not write notes. A compositional request may still carry a sonic character ("a dreamy pad"), which Sound Design realizes after the material exists.
+
+### Arrangement
+
+Arrangement owns sections, energy, and layering. Sound Design may be scoped to a section ("only in the bridge"). Arrangement energy changes may compile partly to FX automation (build-up reverb). Cross-layer solutions are allowed; the Agent must record which engine produced the intent.
+
+### Audio Analysis
+
+Required for:
+
+- verifying darker / brighter / louder / more distant after a change
+- locating sections and the last N bars
+- phrase-local FX such as the last word of a vocal
+- render → analyze → adjust of an effect result
+- designing a custom distortion / saturation graph from a recorded guitar tone
+- locating kick transients that should drive a guitar sidechain effect
+
+Uncertain analysis must not be treated as fact.
+
+### Mixing
+
+Mixing answers "where does this sit in the mix?" Sound Design answers "what does this object sound like?" They share some Production IR types. They must not each hard-code a private plugin recipe for `MoveInstrumentBackward`.
+
+### Mastering
+
+Mastering operates on the mix bus / master chain with measurable delivery targets. It may use the Plugin Registry. Creative track-level sound design is not mastering.
+
+### Project State
+
+Always inspect current FX chains, bypass state, parameters, sends, and automation before mutating. The LLM must not assume what is on the guitar track.
+
+### REAPER Command IR
+
+The only execution currency. Sound intents and DSP graphs never cross the C++ boundary as source code. The executor sees `InsertFX`, `SetFXParameter`, `InstallGeneratedEffect`, `SetEffectMacro`, `CreateSend`, `AddAutomationPoint`, and similar typed commands.
+
+---
+
+# 11. Plugin Registry and FX Inspection
+
+## 11.1 Registry
+
+See also §3.3.
+
+The registry is built from this REAPER installation, not from a global plugin encyclopedia.
+
+Responsibilities:
+
+- enumerate installed FX
+- stable plugin IDs
+- name / vendor / type
+- capability tags
+- parameter metadata when REAPER exposes it
+- presets if accessible
+- whether a parameter can be automated
+
+The Agent selects plugins by intent + capability + optional user constraint.
+
+## 11.2 FX state inspection
+
+Project state must eventually include, per track / take where applicable:
+
+- FX chain
+- FX order
+- enabled / bypassed
+- plugin identity
+- available parameters
+- current parameter values
+- automation on those parameters
+- effect-related sends
+
+Without this, the planner cannot copy a chain, add "slightly more distortion," or undo-verify FX restoration.
+
+## 11.3 Copy and variation
+
+```text
+"Copy the effect chain from Guitar 1 to Guitar 2, but add slightly more distortion."
+```
+
+Pipeline:
+
+```text
+Inspect Guitar 1 FX chain
+→ Clone as FxChainPlan on Guitar 2
+→ IncreaseDistortion { amount: slight } on the copied chain
+→ Command IR
+→ Verify both chains
+```
+
+Generated custom effects are copied by cloning the DSP Graph IR and recompiling, not by assuming a vendor preset name.
+
+---
+
+# 12. Custom Effect Synthesis / DSP Engine
+
+This is a Sound Design subsystem, not a Mixing feature and not a replacement for the Plugin Registry.
+
+Mixing still balances a mix. Existing-plugin Sound Design still prefers installed VST/VST3/CLAP/JSFX. Custom Effect Synthesis is used when the user wants a **new** effect, or when installed plugins cannot express the requested behavior.
+
+Do not implement this engine in early milestones. The first create-track control slice does not depend on it.
+
+## 12.1 Layer separation
+
+```text
+Sound Intent
+  High-level sonic request. Shared with the existing-plugin path.
+  Example: MakeDreamier, CreateTapeInstability, ReactToKick
+
+Effect Planner
+  Chooses existing-plugin path vs custom DSP path.
+  May use both: stock EQ plus a generated tape-delay.
+
+Existing Plugin Selection
+  Plugin Registry + FxChainPlan. See §11.
+
+DSP Intent
+  Why a new graph is needed, targets, analysis inputs, macro names.
+  Still not executable.
+
+DSP Graph / DSP IR
+  Typed nodes, connections, modulation, sidechains, macros.
+  This is the LLM-facing DSP artifact. JSON, validatable, no C++.
+
+DSP Validation
+  Deterministic. Rejects unsafe or unknown graphs before any code is emitted.
+
+Effect Backend / Compiler
+  Graph → backend source or native object.
+  First backend: JSFX.
+  Later: native C++ DSP, then optional VST3 / CLAP export.
+
+REAPER Integration
+  Write the compiled effect into a controlled Effects folder,
+  insert it with Command IR, expose macros as automatable parameters,
+  verify, undo.
+```
+
+Wrong runtime:
+
+```text
+LLM → arbitrary generated C++ or JSFX text → compile → run in REAPER
+```
+
+Right runtime:
+
+```text
+LLM → DSP Graph IR → validator → JSFX compiler → InsertGeneratedFX → inspect
+```
+
+## 12.2 Why JSFX is the preferred first backend
+
+JSFX is a sensible **first** compilation target for this architecture:
+
+- It is native to REAPER. No VST3/CLAP SDK, installer, or code signing is required to try a new effect.
+- A generated effect is a text file. It can live under a namespaced folder such as `Effects/reaper_production_os/generated/` and be versioned next to the DSP Graph IR.
+- Insertion can reuse the existing FX Command IR once the file exists (`InsertFX` / `InsertGeneratedFX`).
+- Macros map naturally to JSFX sliders, which REAPER can automate.
+- The same DSP Graph can later be retargeted to native C++, VST3, or CLAP without changing Sound Intent or the planner.
+
+JSFX is not the long-term ceiling:
+
+- EEL2 is a small language. Large convolution, heavy FFT, or highly optimized native DSP may outgrow it.
+- Debugging generated JSFX is weaker than a native toolchain.
+- Sidechain and multi-track control often still need REAPER routing (sends, channels) in addition to the JSFX file.
+- A useful generated effect should be exportable later as a standalone plugin. That is a **backend**, not a reason to skip the DSP Graph.
+
+The compiler, not the LLM, writes JSFX. If a backend cannot implement a node type, validation fails with a structured error.
+
+## 12.3 Later backends
+
+```text
+DSP Graph
+├── JSFX Backend          (first)
+├── Native C++ DSP Backend
+├── CLAP Backend          (export)
+└── VST3 Backend          (export)
+```
+
+Native DSP belongs in the deterministic C++ core or a dedicated DSP library, still compiled from the same graph. VST3/CLAP export is optional productization after an effect has proven useful inside REAPER.
+
+## 12.4 Minimal DSP Graph / DSP IR
+
+A graph must be explicit enough to validate and compile without guessing.
+
+Required:
+
+```text
+id
+name
+version
+nodes[]
+connections[]
+macros[]
+wetDry          (always present; default mix)
+```
+
+Node:
+
+```text
+id
+type            (whitelist only: delay, lowpass, saturation, ...)
+parameters      (typed, ranged)
+```
+
+Connection:
+
+```text
+from            (node id, "input", or sidechain id)
+to              (node id or "output")
+channel         (optional; default audio)
+kind            (audio | control | sidechain)
+```
+
+Modulation / control:
+
+```text
+source          (lfo, envelope_follower, control signal, sidechain, macro)
+target          (nodeId.parameter)
+depth
+bipolar
+range
+```
+
+Sidechain:
+
+```text
+id
+role            (e.g. kick_transient, vocal_sibilance)
+binding         (REAPER track/send to resolve at integration time)
+```
+
+Macro:
+
+```text
+name            (Melt, Instability, Darkness, Feedback, Width, Mix)
+min / max / default
+mapping[]       (one or more node parameters with curve)
+automatable     true
+```
+
+Example (conceptual):
+
+```json
+{
+  "type": "effect_graph",
+  "name": "Melting Echo",
+  "nodes": [
+    {
+      "id": "delay_1",
+      "type": "delay",
+      "parameters": { "timeMs": 320, "feedback": 0.45 }
+    },
+    {
+      "id": "pitch_mod_1",
+      "type": "pitch_modulation",
+      "parameters": { "depthCents": 15, "rateHz": 0.7 }
+    },
+    {
+      "id": "filter_1",
+      "type": "lowpass",
+      "parameters": { "cutoffHz": 4200 }
+    },
+    {
+      "id": "saturation_1",
+      "type": "saturation",
+      "parameters": { "amount": 0.25 }
+    }
+  ],
+  "connections": [
+    ["input", "delay_1"],
+    ["delay_1", "pitch_mod_1"],
+    ["pitch_mod_1", "filter_1"],
+    ["filter_1", "saturation_1"],
+    ["saturation_1", "output"]
+  ],
+  "macros": [
+    { "name": "Melt", "mapping": ["delay_1.feedback", "pitch_mod_1.depthCents"] },
+    { "name": "Instability", "mapping": ["pitch_mod_1.depthCents", "pitch_mod_1.rateHz"] },
+    { "name": "Darkness", "mapping": ["filter_1.cutoffHz"] },
+    { "name": "Feedback", "mapping": ["delay_1.feedback"] },
+    { "name": "Mix", "mapping": ["wetDry"] }
+  ]
+}
+```
+
+After insert, conversation can target macros, not hidden node ids:
+
+```text
+"Increase Melt."
+"Make Instability less extreme."
+"Only automate Darkness during the bridge."
+"Save this effect."
+"Use this same effect on Guitar 2."
+"Make a slightly more aggressive variation."
+```
+
+Those become `SetEffectMacro`, automation plans, graph clone + mutate, and `InsertGeneratedFX` on another track.
+
+## 12.5 Building blocks (long-term whitelist)
+
+### Basic DSP
+
+gain, pan, delay, feedback, filters, EQ, saturation, waveshaping, clipping, compression, expansion, gating, limiting
+
+### Modulation
+
+LFO, envelope follower, random modulation, sample-and-hold, pitch modulation, amplitude modulation, frequency modulation where appropriate
+
+### Time / space
+
+delay, multi-tap delay, diffusion, simple reverb structures, chorus, flanger, phaser
+
+### Analysis / control signals
+
+amplitude envelope, transient detection, band-energy detection, pitch / frequency tracking where feasible, sidechain input
+
+### Routing / graph features
+
+serial chains, parallel paths, wet/dry mix, declared feedback paths, modulation routing, sidechain-controlled parameters
+
+The first JSFX backend may implement a **subset**. Unknown `node.type` values fail validation. The LLM must not invent node types at runtime.
+
+## 12.6 Validation rules
+
+Reject the graph before compilation if any of the following hold.
+
+Structure:
+
+- unknown node type
+- duplicate node ids
+- connection to a missing node
+- disconnected required input/output
+- modulation target parameter does not exist
+- macro mapping points at a missing parameter
+- sidechain declared but not bindable
+
+Safety / DSP:
+
+- feedback is only allowed through an explicit `feedback` or delay node, never a silent cycle in the audio graph
+- cycle without a delay of at least one sample is invalid
+- feedback gain above a hard cap (for example 0.95) is clamped or rejected
+- delay time / buffer size above a cap (for example 2 seconds) is rejected
+- gain / saturation / clip drive outside node ranges is rejected
+- modulation depth that would invert a cutoff or explode feedback is rejected
+- number of nodes, connections, and modulation routes above caps is rejected
+- estimated CPU / memory over budget is rejected or requires an explicit "heavy" flag
+
+Runtime sandbox of generated JSFX:
+
+- no file, network, or shell access
+- no unbounded loops in generated `@sample` code beyond the compiler templates
+- compiler injects wet/dry, denormal protection, and an output limiter or clip guard
+- generated source is hashed and stored with the graph so undo / save can restore both
+
+The validator is deterministic code. It is not the LLM "being careful."
+
+## 12.7 Audio analysis interaction
+
+Custom DSP may consume analysis, it must not skip it when the request is tone-specific or event-reactive.
+
+```text
+"Design a distortion specifically for this guitar."
+
+Selected Guitar
+→ Spectral Analysis
+→ Dynamic Analysis
+→ Transient Analysis
+→ DSP Design Intent
+→ Custom Saturation / Filtering Graph
+→ Generated Effect
+```
+
+```text
+"Whenever the kick hits, make the guitar briefly go underwater."
+
+Kick Sidechain
+→ Envelope Follower / transient control signal
+→ Modulate guitar low-pass cutoff
+→ Increase reverb wet
+→ Slight pitch modulation
+```
+
+```text
+"Make the reverb react less strongly to sibilance."
+
+High-frequency energy detector
+→ Control signal
+→ Reduce reverb send / wet
+```
+
+Kick→guitar routing may be a generated effect **plus** a REAPER send/sidechain. The DSP Graph names the sidechain; Command IR creates the routing.
+
+## 12.8 Unknowns to investigate before implementation
+
+These are research items, not current work:
+
+- How newly written JSFX is discovered and inserted without restarting REAPER (`TrackFX_AddByName`, resource-path refresh).
+- Practical slider / macro limits and `@serialize` preset behavior.
+- Sidechain options: extra channels, sends, `gmem`, parameter modulation.
+- EEL2 performance for delay + modulation + filters vs native.
+- Safe hot-reload when regenerating a variation of an inserted effect.
+- Project-portable paths so a generated effect travels with the `.rpp`.
+- License / ownership of generated JSFX (user-owned project assets).
+
+---
+
+# 13. Mastering Engine
+
+Mastering operates on the rendered mix and master chain.
+
+Analysis should eventually include:
+
+- integrated loudness
+- short-term loudness
+- true peak
+- peak / RMS
+- crest factor
+- dynamic range
+- spectral balance
+- low-end balance
+- high-frequency energy
+- stereo width
+- phase / correlation
+- clipping
+- potential inter-sample peaks
+
+Example user intent:
+
+```text
+"Master this for streaming, but keep it dynamic."
+```
+
+Pipeline:
+
+```text
+Render Mix
+→ Analyze
+→ Build Mastering Plan
+→ Execute Master Chain Changes
+→ Render
+→ Analyze Again
+→ Compare Against Target
+→ Adjust if Necessary
+```
+
+---
+
+# 14. Render → Analyze → Adjust Feedback Loop
+
+This is a core long-term capability.
+
+```text
+Plan
+→ Execute
+→ Render
+→ Analyze
+→ Compare with Intent
+→ Adjust
+→ Render Again
+```
+
+This feedback loop can support:
+
+- section loudness contrast
+- tonal balance
+- low-end control
+- stereo image
+- dynamics
+- mastering targets
+- arrangement density
+- effect character (darker / dreamier / more distant) after FX changes
+
+The system must not blindly assume that a parameter change produced the intended audible result.
+
+---
+
+# 15. Frontend
+
+A user-facing frontend should exist, but it is not the first implementation milestone.
+
+Recommended evolution:
+
+## V0 — Cursor / CLI
+
+Use Cursor or a tiny client to send structured commands.
+
+Goal:
+prove the core control loop.
+
+## V1 — Local Web Chat UI
+
+Possible stack:
+
+```text
+React / TypeScript
+→ local API / WebSocket
+→ Agent Service
+→ REAPER Core
+```
+
+Features:
+
+- chat
+- execution status
+- current project summary
+- plan display
+- execute
+- undo
+- retry
+- error display
+
+## V2 — Production Assistant UI
+
+Add:
+
+- track context
+- section context
+- waveform view
+- selected reference audio
+- analysis results
+- variations
+- transaction history
+- mix suggestions
+- sound / FX intent and chain plan
+- generated effect macros
+- master analysis
+
+## V3 — REAPER-integrated Dockable Experience
+
+Explore a dockable or tightly integrated REAPER UI.
+
+Do not tightly couple the core architecture to a specific frontend technology.
+
+---
+
+# 16. Conversational Context
+
+The system must resolve references such as:
+
+```text
+"that guitar"
+"the thing you just added"
+"the second chorus"
+"the part before the bridge"
+"make it softer"
+"undo that"
+```
+
+Store structured conversational context:
+
+```text
+lastCreatedObjects
+lastModifiedObjects
+activeSection
+selectedReferenceTrack
+lastTransaction
+lastGeneratedEffect
+```
+
+Project state still remains the source of truth.
+
+---
+
+# 17. Stable IDs
+
+Never rely only on mutable track indices.
+
+Use stable logical references:
+
+```text
+track_...
+item_...
+take_...
+fx_...
+send_...
+plugin_...
+dsp_graph_...
+generated_fx_...
+macro_...
+section_...
+phrase_...
+transaction_...
+```
+
+The implementation should use the most reliable REAPER-native identity mechanism available where possible, while keeping the Agent-facing ID layer independent.
+
+---
+
+# 18. Command IR
+
+The low-level deterministic command layer should include operations such as:
+
+```text
+Ping
+GetProjectState
+
+SetTempo
+SetTimeSignature
+
+CreateTrack
+DeleteTrack
+RenameTrack
+SetTrackVolume
+SetTrackPan
+SetTrackMute
+SetTrackSolo
+
+CreateMidiItem
+InsertMidiNote
+DeleteMidiNote
+MoveMidiNote
+SetMidiVelocity
+
+CreateAudioItem
+MoveItem
+TrimItem
+SplitItem
+DuplicateItem
+
+InsertFX
+RemoveFX
+EnableFX
+DisableFX
+ReorderFX
+CopyFXChain
+GetFXChain
+GetFXParameters
+SetFXParameter
+GetInstalledPlugins
+InstallGeneratedEffect
+InsertGeneratedFX
+SetEffectMacro
+SaveGeneratedEffect
+
+CreateSend
+DeleteSend
+SetSendVolume
+SetSendPan
+
+CreateAutomation
+AddAutomationPoint
+AutomateFXParameter
+
+CreateMarker
+CreateRegion
+DeleteMarker
+DeleteRegion
+
+Play
+Stop
+Seek
+
+RenderProject
+RenderTrack
+RenderRegion
+
+Undo
+Redo
+```
+
+---
+
+# 19. Command Request / Response
+
+Example request:
+
+```json
+{
+  "requestId": "req_001",
+  "command": {
+    "type": "create_track",
+    "parameters": {
+      "name": "Bass"
+    }
+  }
+}
+```
+
+Example response:
+
+```json
+{
+  "requestId": "req_001",
+  "success": true,
+  "result": {
+    "trackId": "track_a21"
+  }
+}
+```
+
+Error:
+
+```json
+{
+  "requestId": "req_002",
+  "success": false,
+  "error": {
+    "code": "TRACK_NOT_FOUND",
+    "message": "Track does not exist."
+  }
+}
+```
+
+---
+
+# 20. Transactions and Undo
+
+A natural-language instruction may produce many low-level actions.
+
+Example:
+
+```text
+"Create a chorus."
+```
+
+Could generate:
+
+- region
+- drums
+- bass
+- guitars
+- MIDI
+- automation
+- routing
+
+To the user, this should behave as one logical transaction.
+
+Concept:
+
+```text
+AgentTransaction
+
+- transactionId
+- original user instruction
+- plan
+- commands
+- results
+- affected object IDs
+- state before / after metadata
+- status
+```
+
+Support:
+
+```text
+undo
+redo
+history
+variations
+```
+
+later.
+
+---
+
+# 21. Main-Thread Execution Boundary
+
+IPC / network threads must not arbitrarily mutate REAPER project state.
+
+Use a safe architecture such as:
+
+```text
+IPC Thread
+→ Validated Command Queue
+→ REAPER-safe / Main-thread Dispatcher
+→ Command Executor
+```
+
+This boundary should exist from the beginning.
+
+---
+
+# 22. Communication Layer
+
+Initial recommendation:
+
+```text
+External Client / Agent
+→ JSON
+→ Local IPC
+→ REAPER C++ Extension
+```
+
+Possible local transports:
+
+- localhost socket
+- named pipe
+- local WebSocket
+- local HTTP
+
+Choose the simplest reliable implementation.
+
+MCP is not required initially.
+
+---
+
+# 23. MCP Strategy
+
+MCP should be an adapter, not the foundation.
+
+```text
+Cursor
+Claude
+Codex
+Hermes
+Custom UI
+MCP Client
+      │
+      ▼
+Agent / Adapter Layer
+      │
+      ▼
+Stable Production Command Protocol
+      │
+      ▼
+REAPER C++ Core
+```
+
+If a particular agent framework changes, the REAPER core should remain reusable.
+
+---
+
+# 24. Suggested Repository Structure
+
+```text
+reaper-production-os/
+
+├── PLAN.md
+├── README.md
+├── CMakeLists.txt
+├── docs/
+│   ├── architecture.md
+│   ├── protocol.md
+│   ├── command-ir.md
+│   └── decisions/
+│
+├── src/
+│   ├── extension/
+│   ├── reaper/
+│   ├── state/
+│   ├── commands/
+│   ├── executor/
+│   ├── transactions/
+│   ├── timeline/
+│   ├── protocol/
+│   └── utility/
+│
+├── agent/
+│   ├── planner/
+│   ├── context/
+│   ├── schemas/
+│   ├── tools/
+│   └── prompts/
+│
+├── audio_analysis/
+│   ├── io/
+│   ├── tempo/
+│   ├── beat/
+│   ├── onset/
+│   ├── pitch/
+│   ├── harmony/
+│   ├── dynamics/
+│   ├── spectral/
+│   ├── groove/
+│   ├── structure/
+│   └── embeddings/
+│
+├── music/
+│   ├── theory/
+│   ├── rhythm/
+│   ├── harmony/
+│   ├── melody/
+│   └── representation/
+│
+├── production/
+│   ├── composition/
+│   ├── arrangement/
+│   ├── accompaniment/
+│   ├── sound_design/
+│   ├── mixing/
+│   └── mastering/
+│
+├── plugins/
+│   ├── registry/
+│   └── capabilities/
+│
+├── dsp/
+│   ├── graph/
+│   ├── validation/
+│   ├── compiler/
+│   └── backends/
+│       ├── jsfx/
+│       ├── native/
+│       ├── clap/
+│       └── vst3/
+│
+├── frontend/
+│   └── app/
+│
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   ├── e2e/
+│   └── fixtures/
+│
+└── examples/
+```
+
+This is a target architecture, not an instruction to create every directory immediately.
+
+---
+
+# 25. Technology Boundaries
+
+Recommended responsibility split:
+
+## C++
+
+Use for:
+
+- REAPER integration
+- deterministic project manipulation
+- command execution
+- project state inspection
+- MIDI editing
+- FX / routing / automation control
+- transactions
+- rendering hooks
+- performance-sensitive code
+- later: native DSP backend compiled from DSP Graph IR
+
+## Python
+
+Potentially use for:
+
+- MIR
+- audio analysis
+- ML inference
+- prototyping generation algorithms
+- model integrations
+- plugin capability mapping prototypes
+- JSFX text emission from a validated DSP Graph (compiler, not LLM output)
+
+## TypeScript
+
+Potentially use for:
+
+- frontend
+- local agent service
+- protocol clients
+- orchestration where appropriate
+
+Do not force all subsystems into one language.
+
+---
+
+# 26. Safety and Validation
+
+Never permit the normal agent runtime to execute:
+
+- arbitrary shell commands
+- arbitrary generated C++
+- arbitrary generated JSFX / DSP source as the LLM output
+- arbitrary pointer access
+- arbitrary unregistered REAPER API calls
+
+Only registered validated commands should cross the execution boundary.
+
+Validate:
+
+- required fields
+- object IDs
+- numeric ranges
+- time positions
+- track existence
+- item existence
+- plugin existence
+- plugin capability match
+- plugin parameter ranges
+- FX chain order
+- DSP graph structure, node whitelist, cycles, feedback caps, gain ranges
+- generated-effect sandbox (no file/network/shell in compiled JSFX)
+- transaction boundaries
+
+---
+
+# 27. Observability
+
+Log:
+
+```text
+timestamp
+requestId
+user instruction
+agent plan
+sound / effect intent
+fx chain plan
+automation plan
+dsp graph id
+effect backend
+macro values
+chosen plugin IDs
+command
+parameters
+validation result
+execution result
+affected object IDs
+transactionId
+error
+```
+
+The system should be debuggable without guessing what the LLM attempted.
+
+---
+
+# 28. Testing Strategy
+
+## Unit Tests
+
+- timeline conversion
+- music theory
+- command parsing
+- schema validation
+- chord generation
+- rhythm generation
+- transformation logic
+- effect-intent compilation
+- plugin capability matching
+- DSP graph validation
+- JSFX compiler fixtures
+
+## REAPER Integration Tests
+
+- create track
+- rename track
+- delete track
+- create MIDI item
+- insert MIDI
+- regions
+- FX
+- FX parameter read / write
+- copy FX chain
+- generated JSFX insert (future)
+- routing
+- automation
+- undo
+
+## End-to-End Tests
+
+```text
+External Request
+→ IPC
+→ C++ Extension
+→ REAPER Mutation
+→ Project Inspection
+→ Verified Response
+```
+
+## Audio Analysis Tests
+
+Use known fixtures with expected:
+
+- BPM
+- beats
+- onsets
+- pitch
+- chord / key
+- loudness
+
+Track confidence and tolerance, not just exact equality.
+
+---
+
+# 29. Development Phases
+
+## Phase 0 — Extension Bootstrap
+
+Goal:
+
+```text
+REAPER loads the custom C++ extension reliably.
+```
+
+Tasks:
+
+- repository initialization
+- CMake
+- extension entry point
+- logging
+- local debug workflow
+- documentation
+
+Acceptance:
+
+```text
+REAPER launches
+→ extension loads
+→ log confirms load
+```
+
+---
+
+## Phase 1 — Deterministic REAPER Control
+
+Implement:
+
+```text
+ping
+get_project_info
+get_tracks
+create_track
+rename_track
+delete_track
+set_track_volume
+set_track_pan
+play
+stop
+undo
+redo
+```
+
+No LLM yet.
+
+---
+
+## Phase 2 — External Command Pipeline
+
+Build:
+
+```text
+External Client
+→ JSON
+→ IPC
+→ Command Parser
+→ Validator
+→ Main-thread Dispatcher
+→ Executor
+→ Structured Result
+```
+
+First vertical slice:
+
+```json
+{
+  "type": "create_track",
+  "name": "AI Test Track"
+}
+```
+
+Must create a real track in a running REAPER project.
+
+---
+
+## Phase 3 — Project Inspector
+
+Implement canonical project-state export.
+
+Start with:
+
+- tempo
+- meter
+- tracks
+- track state
+- items
+- markers
+- regions
+
+Then expand:
+
+- MIDI
+- FX chains, order, bypass, parameters
+- routing / effect sends
+- automation
+- selection
+- installed-plugin enumeration (full capability registry can wait for the Sound Design phases)
+
+---
+
+## Phase 4 — MIDI + Musical Timeline
+
+Implement:
+
+```text
+create_midi_item
+insert_midi_note
+get_midi_notes
+delete_midi_note
+move_midi_note
+set_velocity
+```
+
+Create reliable:
+
+```text
+bar ↔ beat ↔ PPQ ↔ seconds
+```
+
+conversion.
+
+Acceptance:
+
+```text
+Create a 4-bar MIDI item
+→ insert a known chord
+→ inspect notes
+→ verify positions
+```
+
+---
+
+## Phase 5 — Sections + Transactions
+
+Implement:
+
+- regions as initial section representation
+- logical section IDs
+- transactions
+- undo grouping
+- command history
+
+Acceptance:
+
+```text
+One high-level operation
+→ multiple REAPER edits
+→ one logical undo
+```
+
+---
+
+## Phase 6 — Basic Music Engine
+
+Implement:
+
+- Note
+- Scale
+- Key
+- Chord
+- Voicing
+- Rhythm
+- Phrase
+- Section
+
+First generation:
+
+```text
+CreateChordProgression
+```
+
+Acceptance:
+
+```text
+Create an 8-bar D-major I–V–vi–IV progression
+→ playable MIDI in REAPER
+```
+
+---
+
+## Phase 7 — First Natural-Language Layer
+
+Connect an LLM only after deterministic command execution is reliable.
+
+Initial supported conversation:
+
+```text
+"Set tempo to 92."
+"Create a piano track."
+"Create an 8-bar D major chord progression."
+"Make it quieter."
+"Undo that."
+```
+
+The LLM outputs structured production / command requests, not raw code.
+
+---
+
+## Phase 8 — Audio Analysis MVP
+
+Do not attempt every MIR task at once.
+
+Start with:
+
+```text
+audio access / render
+tempo
+beat
+onset
+basic dynamics
+```
+
+Acceptance:
+
+```text
+Select recorded guitar
+→ analyze
+→ return BPM / beat grid / onset pattern / dynamics
+```
+
+---
+
+## Phase 9 — Guitar → Drums Vertical Slice
+
+This is a major product milestone.
+
+User:
+
+```text
+"Make drums that fit this guitar."
+```
+
+Pipeline:
+
+```text
+Selected Guitar
+→ Analyze
+→ Build Reference Groove Profile
+→ Generate Drum Pattern
+→ Create Drum Track
+→ Insert MIDI
+→ Verify
+```
+
+The initial drum generator may be deterministic / rule-based.
+
+Do not require a generative music model for the first implementation.
+
+---
+
+## Phase 10 — Guitar → Bass
+
+Add:
+
+- pitch / harmony analysis
+- chord approximation
+- bass generation
+
+User:
+
+```text
+"Add a bassline that follows this guitar but stays simple."
+```
+
+---
+
+## Phase 11 — Arrangement Engine
+
+Support:
+
+- Intro
+- Verse
+- Pre-Chorus
+- Chorus
+- Bridge
+- Outro
+
+High-level transformations:
+
+```text
+IncreaseSectionEnergy
+DecreaseSectionEnergy
+AddTransition
+DuplicateWithVariation
+AddLayer
+RemoveLayer
+```
+
+Acceptance:
+
+```text
+"Make the second chorus bigger."
+```
+
+modifies only the intended section.
+
+---
+
+## Phase 12 — Frontend V1
+
+Create a simple local frontend.
+
+Must show:
+
+- chat
+- connection state
+- active REAPER project
+- agent plan
+- execution result
+- undo
+- errors
+
+Do not build a replacement DAW.
+
+REAPER remains the main editor.
+
+---
+
+## Phase 13 — Mixing Engine MVP
+
+Start with measurable, inspectable mix operations.
+
+Support:
+
+```text
+BalanceTracks
+AdjustEQ
+CompressTrack
+SetPan
+CreateSend
+SetReverb
+ReduceMasking
+```
+
+User examples:
+
+```text
+"Make the guitar quieter."
+"Push this guitar backward."
+"The vocal needs more clarity."
+"The bass and kick are fighting."
+```
+
+The engine should inspect state and audio before applying non-trivial changes.
+
+Do not implement the Sound Design / Effects Engine in this phase. Shared intents such as `MoveInstrumentBackward` may start as mix-level level/pan/send changes. Plugin-capability planning comes next.
+
+---
+
+## Phase 14 — Plugin Registry + FX Inspection MVP
+
+Enumerate installed FX and export per-track FX state.
+
+Must support:
+
+```text
+GetInstalledPlugins
+GetFXChain
+GetFXParameters
+InsertFX
+RemoveFX
+EnableFX
+DisableFX
+SetFXParameter
+```
+
+Acceptance:
+
+```text
+Inspect installed plugins
+→ insert a known stock FX on a track
+→ get_project_state includes that FX
+→ set one parameter
+→ undo restores the previous FX state
+```
+
+No natural-language layer required.
+
+---
+
+## Phase 15 — Sound Design / Effects Engine MVP
+
+Compile high-level sound intents into FX chain plans using the registry.
+
+Initial intents:
+
+```text
+MakeDreamier
+MoveBackward
+IncreaseReverb
+IncreaseDistortion
+CreateTelephoneEffect
+CopyFxChain
+```
+
+The planner must choose available plugins by capability. It must not map English adjectives directly to a hard-coded vendor parameter table.
+
+Acceptance: see First Sound Design Acceptance Test.
+
+---
+
+## Phase 16 — Effect Automation
+
+Section- and timeline-aware FX automation.
+
+```text
+"Increase reverb into the chorus."
+"Make the delay feedback rise during the final two bars."
+"Only use the effect in the bridge."
+```
+
+Depends on sections + musical timeline. Phrase-local requests ("last word of the vocal") wait until audio analysis can mark that phrase.
+
+Acceptance:
+
+```text
+Create or reuse a reverb on a guitar track
+→ automate wet/send up across a known 4-bar range
+→ inspect automation points
+→ undo restores previous automation
+```
+
+---
+
+## Phase 17 — Render + Mix Analysis
+
+Implement a render/analyze loop.
+
+Analyze:
+
+- loudness
+- peaks
+- spectral balance
+- stereo
+- dynamics
+
+Acceptance:
+
+```text
+"Make the chorus feel bigger than the verse."
+```
+
+can be evaluated after rendering.
+
+---
+
+## Phase 18 — Mastering MVP
+
+User:
+
+```text
+"Master this for streaming but keep it dynamic."
+```
+
+Implement:
+
+```text
+Render
+→ Analyze
+→ Master Plan
+→ Execute
+→ Render Again
+→ Verify
+```
+
+Do not aim for universal mastering intelligence initially.
+
+Focus on deterministic measurable targets.
+
+---
+
+## Phase 19 — Conversational Production OS
+
+Expand context and cross-domain reasoning.
+
+Examples:
+
+```text
+"The bass is too busy only in the verse."
+"Keep the arrangement but make the chorus wider."
+"That mix was better before the last change."
+"Give me three versions."
+"Use the guitar groove but make the drums more syncopated."
+"Make this guitar dreamy and distant."
+"Only add delay to the last word of the vocal."
+"Create a dark unstable tape delay."
+"Whenever the kick hits, make the guitar temporarily darker."
+```
+
+---
+
+## Phase 20 — DSP Graph IR + Validation
+
+Offline. No REAPER insert yet.
+
+- typed DSP Graph schema
+- node whitelist
+- connection / cycle / feedback / gain validators
+- macro mapping checks
+- fixture graphs that must pass or fail
+
+Acceptance: invalid graphs are rejected without emitting JSFX.
+
+---
+
+## Phase 21 — JSFX Custom Effect Synthesis MVP
+
+Deterministic compiler: DSP Graph → namespaced JSFX → InsertGeneratedFX.
+
+Macros exposed as automatable sliders. Conversation can `SetEffectMacro`.
+
+Acceptance: see First Custom DSP Acceptance Test.
+
+The LLM still outputs a graph, never raw JSFX.
+
+---
+
+## Phase 22 — Audio-Reactive Generated Effects
+
+Sidechain / control-signal graphs plus REAPER routing.
+
+Acceptance: see First Audio-Reactive DSP Acceptance Test.
+
+---
+
+# 30. MVP Definition
+
+The first useful MVP is not "generate a complete song from one sentence."
+
+The MVP is a reliable conversational production loop.
+
+It should support a conversation like:
+
+```text
+"Set the tempo to 92."
+
+"Create a piano track."
+
+"Create an 8-bar chord progression in D major."
+
+"Add a simple drum pattern."
+
+"Make the drums quieter."
+
+"Duplicate this into a second section."
+
+"Undo that."
+```
+
+Then the first audio-aware MVP should extend it with:
+
+```text
+[Record guitar]
+
+"Make drums that fit this guitar."
+
+"Make the kick follow the guitar accents more."
+
+"Add a simple bassline."
+
+"Make the last four bars build into a chorus."
+```
+
+A later sound-design MVP should extend it with:
+
+```text
+"Make this guitar dreamy and distant."
+"Add distortion, chorus, delay, then reverb."
+"Increase the reverb into the chorus."
+"Copy this FX chain to the other guitar, with a little more distortion."
+```
+
+That sound-design MVP is not part of the first create-track milestone.
+
+A later custom-DSP MVP should extend it with:
+
+```text
+"Create a dark unstable tape delay."
+"Increase Instability."
+"Use this same effect on Guitar 2."
+"Whenever the kick hits, make the guitar temporarily darker."
+```
+
+That custom-DSP MVP is also not part of the first create-track milestone.
+
+---
+
+# 31. First End-to-End Acceptance Test
+
+The project must first prove the deterministic control path.
+
+```text
+1. Start REAPER.
+
+2. Custom extension is loaded.
+
+3. Start external test client.
+
+4. Send:
+
+{
+  "type": "create_track",
+  "name": "AI Test Track"
+}
+
+5. REAPER visibly creates the track.
+
+6. Client sends:
+
+{
+  "type": "get_project_state"
+}
+
+7. Response contains the newly created track.
+
+8. Client sends:
+
+{
+  "type": "undo"
+}
+
+9. Track is removed.
+
+10. Project inspection confirms the previous state.
+```
+
+No manual REAPER edit should be needed during this test.
+
+---
+
+# 32. First Audio-Aware Acceptance Test
+
+After the basic control engine is stable:
+
+```text
+1. User records or imports a short guitar clip.
+
+2. User selects the guitar item.
+
+3. Client requests analysis.
+
+4. System returns:
+   - estimated BPM
+   - beat positions
+   - onset positions
+   - dynamic contour
+
+5. Client sends:
+   "Generate a simple drum accompaniment."
+
+6. System creates a drum track and MIDI item.
+
+7. Drum MIDI aligns to the analyzed musical timeline.
+
+8. User says:
+   "Make it sparser."
+
+9. Only the generated drum transaction is transformed.
+
+10. Undo restores the previous drum version.
+```
+
+---
+
+# 33. First Mixing Acceptance Test
+
+```text
+1. Project contains at least guitar, bass, drums.
+
+2. Render or analyze relevant tracks.
+
+3. User says:
+   "The guitar is too forward. Move it back slightly."
+
+4. Mixing Engine creates a high-level mix intent.
+
+5. Mix intent compiles to deterministic actions.
+
+6. REAPER executes the change.
+
+7. State is verified.
+
+8. Affected transaction is undoable.
+```
+
+---
+
+# 34. First Sound Design Acceptance Test
+
+This is a future milestone. It is not part of the first create-track control slice.
+
+```text
+1. Project contains a guitar track with audio.
+
+2. User says:
+   "Make this guitar dreamy and distant."
+
+3. System inspects current guitar / FX / send state
+   and available installed plugins.
+
+4. System creates a high-level sound / effect intent
+   such as MakeDreamier + MoveInstrumentBackward.
+   It does not jump to a hard-coded plugin parameter map.
+
+5. Effect Planner chooses available plugins by capability
+   and produces an FX Chain Plan and optional Automation Plan.
+
+6. REAPER Command IR creates or modifies the FX chain
+   and applies bound parameters / automation.
+
+7. Project inspection verifies the resulting FX state
+   (plugins present, order, enabled, parameters, automation).
+
+8. The whole operation is one logical transaction.
+
+9. Undo restores the previous FX state.
+```
+
+Named-plugin and ordered-chain variants, also future:
+
+```text
+"Use Valhalla VintageVerb and set the decay to around 6 seconds."
+"Add distortion, chorus, delay, then reverb to this guitar."
+"Copy the effect chain from Guitar 1 to Guitar 2, but add slightly more distortion."
+```
+
+---
+
+# 35. First Custom DSP Acceptance Test
+
+This is a future milestone. It is not part of the first create-track control slice.
+
+```text
+User:
+"Create a dark unstable tape delay."
+
+→ Sound Intent
+→ Effect Planner selects Custom Effect Synthesis
+→ DSP Intent
+→ DSP Graph
+→ Validation
+→ JSFX generation (compiler, not LLM source)
+→ REAPER inserts generated effect
+→ macro parameters are exposed (e.g. Melt, Instability, Darkness, Feedback, Mix)
+→ user says "increase instability"
+→ SetEffectMacro changes the bound parameter
+→ project inspection verifies FX + macro values
+→ undo restores previous FX / graph state
+```
+
+---
+
+# 36. First Audio-Reactive DSP Acceptance Test
+
+This is a future milestone. It is not part of the first create-track control slice.
+
+```text
+User:
+"Whenever the kick hits, make the guitar temporarily darker."
+
+→ resolve kick and guitar
+→ create sidechain / control relationship
+→ generate DSP graph (envelope follower → lowpass / darkness macro)
+→ create or configure effect
+→ Command IR inserts FX and required routing
+→ verify routing and parameters
+→ undo restores previous routing / FX state
+```
+
+---
+
+# 37. First Mastering Acceptance Test
+
+```text
+1. Render the current mix.
+
+2. Analyze:
+   - integrated loudness
+   - true peak
+   - spectral balance
+   - dynamics
+
+3. User says:
+   "Create a streaming master while keeping dynamics."
+
+4. Mastering Engine creates a plan.
+
+5. REAPER applies the chain / parameters.
+
+6. Render again.
+
+7. Analyze again.
+
+8. Return before/after measurements.
+
+9. Entire mastering operation is undoable.
+```
+
+---
+
+# 38. Non-Goals for Early Development
+
+Do not prioritize:
+
+- full custom DAW UI
+- cloud deployment
+- multi-user collaboration
+- multi-agent framework
+- MCP-first architecture
+- training a music generation model
+- full audio source separation
+- automated mastering perfection
+- a huge universal plugin compatibility encyclopedia
+- vector database
+- complex semantic search
+- custom waveform editor
+- LLM-authored executable C++ or JSFX as the normal effect-creation path
+
+Inspecting the plugins actually installed in this REAPER, and tagging them with capabilities, is in scope later. Scraping or hand-maintaining every commercial plugin on earth is not an early goal.
+
+Natural-language → hard-coded vendor parameter tables are not an acceptable runtime design, even later.
+
+Custom effect synthesis is in the long-term architecture. The first implementation of it must go through DSP Graph IR + validation + a JSFX compiler. Direct "LLM writes plugin source and we run it" is never in scope.
+
+These can be added later if justified.
+
+---
+
+# 39. Immediate Priority Order
+
+Work in this order:
+
+```text
+REAPER Extension
+↓
+Deterministic API Wrapper
+↓
+Command IR
+↓
+Validator
+↓
+Main-thread Executor
+↓
+Project Inspector
+↓
+IPC
+↓
+Stable IDs
+↓
+Transactions / Undo
+↓
+MIDI
+↓
+Timeline
+↓
+Basic Music Representation
+↓
+Basic Composition
+↓
+Natural Language
+↓
+Audio Analysis MVP
+↓
+Guitar → Drums
+↓
+Guitar → Bass
+↓
+Arrangement
+↓
+Frontend
+↓
+Mixing
+↓
+Plugin Registry / FX Inspection
+↓
+Sound Design / Effects Engine
+↓
+Effect Automation
+↓
+Custom DSP Graph + Validation
+↓
+JSFX Generated Effects
+↓
+Audio-Reactive Generated FX
+↓
+Render / Analysis Loop
+↓
+Mastering
+↓
+Advanced Audio Understanding
+↓
+MCP / Additional Agent Adapters
+```
+
+---
+
+# 40. Rules for Cursor / Coding Agents
+
+When working on this repository:
+
+1. Read this PLAN.md before proposing architectural changes.
+2. Preserve separation between AI reasoning and deterministic REAPER execution.
+3. Do not let the LLM generate arbitrary runtime C++ for REAPER control.
+4. Keep REAPER-specific code isolated.
+5. Prefer structured commands and typed data.
+6. Do not add MCP until the base protocol works.
+7. Do not build advanced composition before the basic control path works.
+8. Do not build the full frontend before command/state plumbing is reliable.
+9. Verify every REAPER mutation through project inspection where practical.
+10. Use logical transactions for user-level operations.
+11. Prefer simple, testable modules over large abstraction hierarchies.
+12. Do not prematurely optimize.
+13. Keep audio analysis modular so implementations can change later.
+14. Keep LLM provider choice replaceable.
+15. Document important architectural decisions.
+16. Every milestone must have an executable acceptance test.
+17. Do not map natural-language sound descriptions directly to hard-coded plugin parameters. Compile through Sound / Effect Intent, then an Effect Planner, then Command IR.
+18. Do not implement the Sound Design engine, Plugin Registry, effect automation, or custom DSP generation before the deterministic create-track control path is reliable.
+19. The LLM must not emit executable DSP. It may emit a DSP Graph IR. A deterministic compiler produces JSFX or later backends.
+
+---
+
+# 41. Current Session Goal
+
+For the first implementation session, do not attempt the full roadmap.
+
+Focus on:
+
+```text
+Milestone A
+REAPER C++ extension loads successfully.
+
+Milestone B
+External structured command can create a track.
+
+Milestone C
+Project Inspector can retrieve that track.
+
+Milestone D
+Undo can restore the previous state.
+```
+
+Before implementing significant code:
+
+1. Inspect the existing repository.
+2. Report what already exists.
+3. Identify missing REAPER extension scaffolding.
+4. Propose the minimal architecture for Milestones A–D.
+5. List the exact files to create or modify.
+6. Identify dependencies.
+7. Explain the thread/execution model.
+8. Define Request / Response schemas.
+9. Define the first acceptance test.
+10. Then implement incrementally.
+
+Do not implement MCP, frontend, audio analysis, music generation, mixing, mastering, sound design, plugin registry, effect automation, or custom DSP / JSFX generation in the first milestone.
+
+Those are part of the architecture and roadmap, but not the first coding task.
+
+---
+
+# 42. Long-Term Product Vision
+
+The ideal final experience is:
+
+```text
+[User records guitar]
+
+"Put drums under this."
+
+"Make them looser."
+
+"Add bass."
+
+"Give me a dreamy verse."
+
+"Make the chorus explode."
+
+"Add another guitar only in the second chorus."
+
+"The kick and bass are fighting."
+
+"Push the guitar backward."
+
+"Make this guitar more dreamy and washed out."
+
+"Make the vocal sound like it's coming through a telephone."
+
+"Add distortion, chorus, delay, then reverb to this guitar."
+
+"Increase the reverb gradually during the last 4 bars before the chorus."
+
+"Only add delay to the last word of the vocal phrase."
+
+"Copy the effect chain from Guitar 1 to Guitar 2, but add slightly more distortion."
+
+"Create a dark unstable tape delay."
+
+"Increase Instability."
+
+"Whenever the kick hits, make the guitar temporarily darker."
+
+"Design a custom distortion specifically for this recorded guitar tone."
+
+"Make the whole mix warmer."
+
+"Take out the drums for two bars before the final chorus."
+
+"Actually undo that."
+
+"Give me three versions of the final chorus."
+
+"I like B. Use that."
+
+"Master it, but don't crush the dynamics."
+
+"Render a preview."
+```
+
+The user should retain full access to the underlying REAPER project at every step.
+
+The system should augment the DAW, not hide it.
+
+---
+
+# 43. Final Architectural Principle
+
+The target is not:
+
+> AI that knows how to use REAPER.
+
+The target is:
+
+> **A Natural-Language Music Production Operating System where REAPER is the deterministic production engine, recorded audio and project state are understood as musical and sonic context, and composition, arrangement, sound design, custom effect synthesis, mixing, and mastering become programmable conversational operations.**
