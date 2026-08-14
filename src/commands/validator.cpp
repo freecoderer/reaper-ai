@@ -1,13 +1,224 @@
 #include "commands/validator.h"
 
+#include "commands/refs.h"
+#include "commands/section_type.h"
+#include "music/progression.h"
+#include "production/accompaniment.h"
+#include "production/arrangement.h"
+#include "production/mixing.h"
+#include "protocol/json_codec.h"
+#include "timeline/convert.h"
+
+#include <cmath>
+#include <cstring>
+#include <string>
+
 namespace rpos {
 
 namespace {
 
 constexpr std::size_t kMaxTrackNameBytes = 256;
+constexpr std::size_t kMaxTrackIdBytes = 80;
+constexpr std::size_t kMaxItemIdBytes = 80;
+constexpr std::size_t kMaxNoteIdBytes = 80;
+constexpr std::size_t kMaxIndexIdBytes = 24;
+constexpr std::size_t kMaxInstructionBytes = 512;
+constexpr std::size_t kMaxPathBytes = 512;
+constexpr std::size_t kMaxTransactionCommands = 32;
+constexpr double kMinVolume = 0.0;
+constexpr double kMaxVolume = 4.0;
+constexpr double kMinPan = -1.0;
+constexpr double kMaxPan = 1.0;
+constexpr double kMinTimeSeconds = 0.0;
+constexpr double kMaxTimeSeconds = 86400.0;
+constexpr double kMinLengthSeconds = 0.001;
+constexpr double kMinMusicalLength = 0.001;
+constexpr double kMaxMusicalLength = 10000.0;
+constexpr int kMinBar = 1;
+constexpr int kMaxBar = 100000;
+constexpr int kMinBeat = 1;
+constexpr int kMaxBeat = 64;
+constexpr int kMinTick = 0;
+constexpr int kMaxTick = kPpq * 4;
+constexpr double kMinTempoBpm = 1.0;
+constexpr double kMaxTempoBpm = 960.0;
+constexpr int kMinPitch = 0;
+constexpr int kMaxPitch = 127;
+constexpr int kMinVelocity = 1;
+constexpr int kMaxVelocity = 127;
+constexpr int kMinChannel = 0;
+constexpr int kMaxChannel = 15;
 
 bool contains_nul(const std::string& value) {
   return value.find('\0') != std::string::npos;
+}
+
+bool valid_track_name(const std::string& name) {
+  return !name.empty() && name.size() <= kMaxTrackNameBytes && !contains_nul(name);
+}
+
+bool valid_prefixed_id(const std::string& id, const char* prefix, std::size_t min_size, std::size_t max_size) {
+  const std::size_t prefix_len = std::strlen(prefix);
+  return id.size() >= min_size && id.size() <= max_size && !contains_nul(id) &&
+         id.compare(0, prefix_len, prefix) == 0;
+}
+
+bool valid_track_id(const std::string& track_id) {
+  return valid_prefixed_id(track_id, "track_", 7, kMaxTrackIdBytes);
+}
+
+bool valid_section_id(const std::string& section_id) {
+  return valid_prefixed_id(section_id, "section_", 9, kMaxTrackIdBytes);
+}
+
+bool valid_item_id(const std::string& item_id) {
+  return valid_prefixed_id(item_id, "item_", 6, kMaxItemIdBytes);
+}
+
+bool valid_wav_path(const std::string& path) {
+  if (path.empty() || path.size() > kMaxPathBytes || contains_nul(path)) {
+    return false;
+  }
+  if (path.size() < 4) {
+    return false;
+  }
+  const std::size_t n = path.size();
+  return (path[n - 4] == '.') &&
+         (path[n - 3] == 'w' || path[n - 3] == 'W') &&
+         (path[n - 2] == 'a' || path[n - 2] == 'A') &&
+         (path[n - 1] == 'v' || path[n - 1] == 'V');
+}
+
+bool valid_index_id(const std::string& id, const char* prefix) {
+  const std::size_t prefix_len = std::strlen(prefix);
+  if (id.size() <= prefix_len || id.size() > kMaxIndexIdBytes || contains_nul(id) ||
+      id.compare(0, prefix_len, prefix) != 0) {
+    return false;
+  }
+  for (std::size_t i = prefix_len; i < id.size(); ++i) {
+    if (id[i] < '0' || id[i] > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool valid_note_id(const std::string& note_id) {
+  if (!valid_prefixed_id(note_id, "note_", 8, kMaxNoteIdBytes)) {
+    return false;
+  }
+  int groups = 0;
+  std::size_t i = 5;
+  while (i < note_id.size()) {
+    if (note_id[i] < '0' || note_id[i] > '9') {
+      return false;
+    }
+    while (i < note_id.size() && note_id[i] >= '0' && note_id[i] <= '9') {
+      ++i;
+    }
+    ++groups;
+    if (i == note_id.size()) {
+      break;
+    }
+    if (note_id[i] != '_') {
+      return false;
+    }
+    ++i;
+    if (i == note_id.size()) {
+      return false;
+    }
+  }
+  return groups >= 3 && groups <= 4;
+}
+
+bool valid_time(const std::optional<double>& value) {
+  return value.has_value() && std::isfinite(*value) && *value >= kMinTimeSeconds && *value <= kMaxTimeSeconds;
+}
+
+bool valid_length(const std::optional<double>& value) {
+  return value.has_value() && std::isfinite(*value) && *value >= kMinLengthSeconds && *value <= kMaxTimeSeconds;
+}
+
+bool valid_musical_length(const std::optional<double>& value) {
+  return value.has_value() && std::isfinite(*value) && *value >= kMinMusicalLength && *value <= kMaxMusicalLength;
+}
+
+bool has_musical_start(const TimeSpec& spec) {
+  return spec.start.bar.has_value();
+}
+
+bool has_seconds_start(const TimeSpec& spec) {
+  return spec.start_seconds.has_value();
+}
+
+int length_field_count(const TimeSpec& spec) {
+  int count = 0;
+  if (spec.length_seconds.has_value()) {
+    ++count;
+  }
+  if (spec.length_beats.has_value()) {
+    ++count;
+  }
+  if (spec.length_qn.has_value()) {
+    ++count;
+  }
+  if (spec.length_bars.has_value()) {
+    ++count;
+  }
+  return count;
+}
+
+DecodeResult fail(const Command& command, const char* message) {
+  return DecodeResult{
+      false, {}, make_error(command.request_id, kErrorValidation, message)};
+}
+
+const char* validate_time_spec(const TimeSpec& spec, bool require_start, bool require_length) {
+  const bool musical = has_musical_start(spec);
+  const bool seconds = has_seconds_start(spec);
+  if (musical && seconds) {
+    return "provide either start {bar,beat,tick} or startSeconds, not both.";
+  }
+  if (require_start && !musical && !seconds) {
+    return "start {bar,beat,tick} or startSeconds is required.";
+  }
+  if (seconds && !valid_time(spec.start_seconds)) {
+    return "startSeconds must be between 0.0 and 86400.0.";
+  }
+  if (musical) {
+    if (*spec.start.bar < kMinBar || *spec.start.bar > kMaxBar) {
+      return "start.bar must be between 1 and 100000.";
+    }
+    if (spec.start.beat.has_value() &&
+        (*spec.start.beat < kMinBeat || *spec.start.beat > kMaxBeat)) {
+      return "start.beat must be between 1 and 64.";
+    }
+    if (spec.start.tick.has_value() &&
+        (*spec.start.tick < kMinTick || *spec.start.tick > kMaxTick)) {
+      return "start.tick must be between 0 and 3840 (960 PPQ per quarter note).";
+    }
+  }
+
+  const int lengths = length_field_count(spec);
+  if (lengths > 1) {
+    return "provide only one of lengthSeconds, lengthBeats, lengthQn, or lengthBars.";
+  }
+  if (require_length && lengths == 0) {
+    return "lengthSeconds, lengthBeats, lengthQn, or lengthBars is required.";
+  }
+  if (spec.length_seconds.has_value() && !valid_length(spec.length_seconds)) {
+    return "lengthSeconds must be between 0.001 and 86400.0.";
+  }
+  if (spec.length_beats.has_value() && !valid_musical_length(spec.length_beats)) {
+    return "lengthBeats must be between 0.001 and 10000.0.";
+  }
+  if (spec.length_qn.has_value() && !valid_musical_length(spec.length_qn)) {
+    return "lengthQn must be between 0.001 and 10000.0.";
+  }
+  if (spec.length_bars.has_value() && !valid_musical_length(spec.length_bars)) {
+    return "lengthBars must be between 0.001 and 10000.0.";
+  }
+  return nullptr;
 }
 
 }  // namespace
@@ -21,15 +232,391 @@ DecodeResult validate_command(const Command& command) {
     case CommandType::Ping:
     case CommandType::GetProjectState:
     case CommandType::Undo:
+    case CommandType::Redo:
+    case CommandType::Play:
+    case CommandType::Stop:
+    case CommandType::GetHistory:
       return DecodeResult{true, command, {}};
-    case CommandType::CreateTrack: {
-      const std::string& name = command.create_track.name;
-      if (name.empty() || name.size() > kMaxTrackNameBytes || contains_nul(name)) {
-        return DecodeResult{
-            false,
-            {},
-            make_error(command.request_id, kErrorValidation,
-                       "create_track.name must be 1-256 characters without NUL.")};
+    case CommandType::CreateTrack:
+      if (!valid_track_name(command.create_track.name)) {
+        return fail(command, "create_track.name must be 1-256 characters without NUL.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::RenameTrack:
+      if (!valid_track_id(command.rename_track.track_id)) {
+        return fail(command, "rename_track.trackId must be a track_... identifier.");
+      }
+      if (!valid_track_name(command.rename_track.name)) {
+        return fail(command, "rename_track.name must be 1-256 characters without NUL.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteTrack:
+      if (!valid_track_id(command.delete_track.track_id)) {
+        return fail(command, "delete_track.trackId must be a track_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetTrackVolume:
+      if (!valid_track_id(command.set_track_volume.track_id)) {
+        return fail(command, "set_track_volume.trackId must be a track_... identifier.");
+      }
+      if (!command.set_track_volume.volume.has_value()) {
+        return fail(command, "set_track_volume.volume is required.");
+      }
+      if (*command.set_track_volume.volume < kMinVolume || *command.set_track_volume.volume > kMaxVolume) {
+        return fail(command, "set_track_volume.volume must be between 0.0 and 4.0 (1.0 = 0 dB).");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetTrackPan:
+      if (!valid_track_id(command.set_track_pan.track_id)) {
+        return fail(command, "set_track_pan.trackId must be a track_... identifier.");
+      }
+      if (!command.set_track_pan.pan.has_value()) {
+        return fail(command, "set_track_pan.pan is required.");
+      }
+      if (*command.set_track_pan.pan < kMinPan || *command.set_track_pan.pan > kMaxPan) {
+        return fail(command, "set_track_pan.pan must be between -1.0 and 1.0.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateMarker:
+      if (!valid_track_name(command.create_marker.name)) {
+        return fail(command, "create_marker.name must be 1-256 characters without NUL.");
+      }
+      if (!valid_time(command.create_marker.position_seconds)) {
+        return fail(command, "create_marker.positionSeconds must be between 0.0 and 86400.0.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteMarker:
+      if (!valid_index_id(command.delete_marker.marker_id, "marker_")) {
+        return fail(command, "delete_marker.markerId must be a marker_<index> identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateRegion:
+      if (!valid_track_name(command.create_region.name)) {
+        return fail(command, "create_region.name must be 1-256 characters without NUL.");
+      }
+      if (!valid_time(command.create_region.start_seconds)) {
+        return fail(command, "create_region.startSeconds must be between 0.0 and 86400.0.");
+      }
+      if (!valid_time(command.create_region.end_seconds)) {
+        return fail(command, "create_region.endSeconds must be between 0.0 and 86400.0.");
+      }
+      if (*command.create_region.end_seconds - *command.create_region.start_seconds < kMinLengthSeconds) {
+        return fail(command, "create_region.endSeconds must be greater than startSeconds.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteRegion:
+      if (!valid_index_id(command.delete_region.region_id, "region_")) {
+        return fail(command, "delete_region.regionId must be a region_<index> identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateMidiItem:
+      if (!valid_track_id(command.create_midi_item.track_id)) {
+        return fail(command, "create_midi_item.trackId must be a track_... identifier.");
+      }
+      if (const char* error = validate_time_spec(command.create_midi_item.time, true, true)) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::InsertMidiNote:
+      if (!valid_item_id(command.insert_midi_note.item_id)) {
+        return fail(command, "insert_midi_note.itemId must be an item_... identifier.");
+      }
+      if (!command.insert_midi_note.pitch.has_value() || *command.insert_midi_note.pitch < kMinPitch ||
+          *command.insert_midi_note.pitch > kMaxPitch) {
+        return fail(command, "insert_midi_note.pitch must be an integer 0-127.");
+      }
+      if (command.insert_midi_note.velocity.has_value() &&
+          (*command.insert_midi_note.velocity < kMinVelocity ||
+           *command.insert_midi_note.velocity > kMaxVelocity)) {
+        return fail(command, "insert_midi_note.velocity must be an integer 1-127.");
+      }
+      if (command.insert_midi_note.channel.has_value() &&
+          (*command.insert_midi_note.channel < kMinChannel ||
+           *command.insert_midi_note.channel > kMaxChannel)) {
+        return fail(command, "insert_midi_note.channel must be an integer 0-15.");
+      }
+      if (const char* error = validate_time_spec(command.insert_midi_note.time, true, true)) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::GetMidiNotes:
+      if (!valid_item_id(command.get_midi_notes.item_id)) {
+        return fail(command, "get_midi_notes.itemId must be an item_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteMidiNote:
+      if (!valid_item_id(command.delete_midi_note.item_id)) {
+        return fail(command, "delete_midi_note.itemId must be an item_... identifier.");
+      }
+      if (!valid_note_id(command.delete_midi_note.note_id)) {
+        return fail(command, "delete_midi_note.noteId must be a note_<ppq>_<pitch>_<channel> identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::MoveMidiNote:
+      if (!valid_item_id(command.move_midi_note.item_id)) {
+        return fail(command, "move_midi_note.itemId must be an item_... identifier.");
+      }
+      if (!valid_note_id(command.move_midi_note.note_id)) {
+        return fail(command, "move_midi_note.noteId must be a note_<ppq>_<pitch>_<channel> identifier.");
+      }
+      if (!has_musical_start(command.move_midi_note.time) && !has_seconds_start(command.move_midi_note.time) &&
+          length_field_count(command.move_midi_note.time) == 0) {
+        return fail(command, "move_midi_note requires a new start and/or length.");
+      }
+      if (const char* error = validate_time_spec(command.move_midi_note.time, false, false)) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetMidiVelocity:
+      if (!valid_item_id(command.set_midi_velocity.item_id)) {
+        return fail(command, "set_midi_velocity.itemId must be an item_... identifier.");
+      }
+      if (!valid_note_id(command.set_midi_velocity.note_id)) {
+        return fail(command, "set_midi_velocity.noteId must be a note_<ppq>_<pitch>_<channel> identifier.");
+      }
+      if (!command.set_midi_velocity.velocity.has_value() ||
+          *command.set_midi_velocity.velocity < kMinVelocity ||
+          *command.set_midi_velocity.velocity > kMaxVelocity) {
+        return fail(command, "set_midi_velocity.velocity must be an integer 1-127.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateSection:
+      if (!valid_track_name(command.create_section.name)) {
+        return fail(command, "create_section.name must be 1-256 characters without NUL.");
+      }
+      if (!command.create_section.section_type.empty() &&
+          !normalize_section_type(command.create_section.section_type)) {
+        return fail(
+            command,
+            "create_section.type must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.");
+      }
+      if (const char* error = validate_time_spec(command.create_section.time, true, true)) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteSection:
+      if (!valid_section_id(command.delete_section.section_id)) {
+        return fail(command, "delete_section.sectionId must be a section_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ExecuteTransaction: {
+      const std::string& instruction = command.execute_transaction.instruction;
+      if (instruction.empty() || instruction.size() > kMaxInstructionBytes || contains_nul(instruction)) {
+        return fail(command, "execute_transaction.instruction must be 1-512 characters without NUL.");
+      }
+      if (command.execute_transaction.commands.empty() ||
+          command.execute_transaction.commands.size() > kMaxTransactionCommands) {
+        return fail(command, "execute_transaction.commands must contain 1-32 command objects.");
+      }
+      for (std::size_t i = 0; i < command.execute_transaction.commands.size(); ++i) {
+        const nlohmann::json& nested = command.execute_transaction.commands[i];
+        if (!nested.is_object()) {
+          return fail(command, "execute_transaction.commands must contain command objects.");
+        }
+        nlohmann::json copy = nested;
+        if (copy.contains("parameters")) {
+          std::string ref_error;
+          if (!subst_refs_for_validation(copy["parameters"], static_cast<int>(i), &ref_error)) {
+            return fail(command, ("commands[" + std::to_string(i) + "]: " + ref_error).c_str());
+          }
+        }
+        DecodeResult decoded = parse_command_object(command.request_id, copy);
+        if (!decoded.ok) {
+          const std::string message = decoded.error.error ? decoded.error.error->message : "invalid command.";
+          return fail(command, ("commands[" + std::to_string(i) + "]: " + message).c_str());
+        }
+        if (command_forbidden_in_transaction(decoded.command.type)) {
+          return fail(
+              command,
+              ("commands[" + std::to_string(i) + "]: " + command_type_name(decoded.command.type) +
+               " cannot run inside execute_transaction.")
+                  .c_str());
+        }
+        DecodeResult nested_ok = validate_command(decoded.command);
+        if (!nested_ok.ok) {
+          const std::string message = nested_ok.error.error ? nested_ok.error.error->message : "invalid command.";
+          return fail(command, ("commands[" + std::to_string(i) + "]: " + message).c_str());
+        }
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::CreateChordProgression: {
+      const CreateChordProgressionParams& params = command.create_chord_progression;
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "create_chord_progression.trackId must be a track_... identifier.");
+      }
+      const std::string track_name = params.track_name.empty() ? "AI Chords" : params.track_name;
+      if (params.track_id.empty() && !valid_track_name(track_name)) {
+        return fail(command, "create_chord_progression.trackName must be 1-256 characters without NUL.");
+      }
+      if (length_field_count(params.time) > 0) {
+        return fail(
+            command,
+            "create_chord_progression uses bars, not lengthSeconds, lengthBeats, lengthQn, or lengthBars.");
+      }
+      const bool has_start = has_musical_start(params.time) || has_seconds_start(params.time);
+      if (has_start) {
+        if (const char* error = validate_time_spec(params.time, true, false)) {
+          return fail(command, error);
+        }
+      }
+      ProgressionSpec spec;
+      spec.key = params.key;
+      spec.mode = params.mode.empty() ? "major" : params.mode;
+      spec.symbols = params.progression;
+      spec.bars = params.bars.value_or(0.0);
+      spec.octave = params.octave.value_or(4);
+      spec.voicing = params.voicing.empty() ? "close" : params.voicing;
+      spec.inversion = params.inversion.value_or(0);
+      spec.voice_leading = params.voice_leading.value_or(true);
+      spec.include_bass = params.include_bass.value_or(false);
+      spec.velocity = params.velocity.value_or(96);
+      spec.channel = params.channel.value_or(0);
+      const std::string error = validate_progression_spec(spec);
+      if (!error.empty()) {
+        return fail(command, error.c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::SetTempo:
+      if (!command.set_tempo.bpm.has_value() || !std::isfinite(*command.set_tempo.bpm) ||
+          *command.set_tempo.bpm < kMinTempoBpm || *command.set_tempo.bpm > kMaxTempoBpm) {
+        return fail(command, "set_tempo.bpm must be between 1.0 and 960.0.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::AnalyzeSource:
+      if (!command.analyze_source.item_id.empty() && !valid_item_id(command.analyze_source.item_id)) {
+        return fail(command, "analyze_source.itemId must be an item_... identifier.");
+      }
+      if (!command.analyze_source.track_id.empty() && !valid_track_id(command.analyze_source.track_id)) {
+        return fail(command, "analyze_source.trackId must be a track_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SelectItem:
+      if (!valid_item_id(command.select_item.item_id)) {
+        return fail(command, "select_item.itemId must be an item_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateAudioItem:
+      if (!valid_track_id(command.create_audio_item.track_id)) {
+        return fail(command, "create_audio_item.trackId must be a track_... identifier.");
+      }
+      if (!valid_wav_path(command.create_audio_item.path)) {
+        return fail(command, "create_audio_item.path must be a .wav path of 1-512 characters.");
+      }
+      if (command.create_audio_item.start_seconds.has_value() &&
+          (*command.create_audio_item.start_seconds < kMinTimeSeconds ||
+           *command.create_audio_item.start_seconds > kMaxTimeSeconds ||
+           !std::isfinite(*command.create_audio_item.start_seconds))) {
+        return fail(command, "create_audio_item.startSeconds must be between 0.0 and 86400.0.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateAccompaniment: {
+      if (!command.create_accompaniment.item_id.empty() &&
+          !valid_item_id(command.create_accompaniment.item_id)) {
+        return fail(command, "create_accompaniment.itemId must be an item_... identifier.");
+      }
+      if (!command.create_accompaniment.track_id.empty() &&
+          !valid_track_id(command.create_accompaniment.track_id)) {
+        return fail(command, "create_accompaniment.trackId must be a track_... identifier.");
+      }
+      if (!command.create_accompaniment.track_name.empty() &&
+          !valid_track_name(command.create_accompaniment.track_name)) {
+        return fail(command, "create_accompaniment.trackName must be 1-256 characters without NUL.");
+      }
+      AccompanimentSpec spec;
+      spec.roles = command.create_accompaniment.roles;
+      spec.density = command.create_accompaniment.density.value_or(kDefaultAccompanimentDensity);
+      spec.track_name = command.create_accompaniment.track_name;
+      const std::string error = validate_accompaniment_spec(spec);
+      if (!error.empty()) {
+        return fail(command, error.c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::TransformSection: {
+      const TransformSectionParams& params = command.transform_section;
+      if (!arrangement_transform_from_name(params.transform)) {
+        return fail(
+            command,
+            "transform_section.transform must be increase_energy, decrease_energy, "
+            "duplicate_with_variation, add_layer, remove_layer, or add_transition.");
+      }
+      if (params.section_id.empty() && params.section_type.empty()) {
+        return fail(command, "transform_section requires sectionId or sectionType.");
+      }
+      if (!params.section_id.empty() && !valid_section_id(params.section_id)) {
+        return fail(command, "transform_section.sectionId must be a section_... identifier.");
+      }
+      if (!params.section_type.empty() && !normalize_section_type(params.section_type)) {
+        return fail(
+            command,
+            "transform_section.sectionType must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.");
+      }
+      if (params.occurrence.has_value() &&
+          (*params.occurrence != -1 && (*params.occurrence < 1 || *params.occurrence > 32))) {
+        return fail(command, "transform_section.occurrence must be -1 (last) or 1-32.");
+      }
+      if (params.amount.has_value() &&
+          (!std::isfinite(*params.amount) || *params.amount < 0.01 || *params.amount > 1.0)) {
+        return fail(command, "transform_section.amount must be between 0.01 and 1.0.");
+      }
+      if (params.bars.has_value() &&
+          (!std::isfinite(*params.bars) || *params.bars < 0.25 || *params.bars > 8.0)) {
+        return fail(command, "transform_section.bars must be between 0.25 and 8.0.");
+      }
+      if (!params.layer_role.empty()) {
+        const std::string role = normalize_layer_role(params.layer_role);
+        if (role != "double" && role != "pad") {
+          return fail(command, "transform_section.layerRole must be double or pad.");
+        }
+      }
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "transform_section.trackId must be a track_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::ApplyMix: {
+      const ApplyMixParams& params = command.apply_mix;
+      if (!mix_intent_from_name(params.intent)) {
+        return fail(
+            command,
+            "apply_mix.intent must be balance, adjust_eq, compress, set_pan, create_send, "
+            "set_reverb, reduce_masking, move_backward, move_forward, or increase_clarity.");
+      }
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "apply_mix.trackId must be a track_... identifier.");
+      }
+      if (!params.other_track_id.empty() && !valid_track_id(params.other_track_id)) {
+        return fail(command, "apply_mix.otherTrackId must be a track_... identifier.");
+      }
+      if (!params.dest_track_id.empty() && !valid_track_id(params.dest_track_id)) {
+        return fail(command, "apply_mix.destTrackId must be a track_... identifier.");
+      }
+      if (!params.target.empty() && !valid_track_name(params.target)) {
+        return fail(command, "apply_mix.target must be 1-256 characters without NUL.");
+      }
+      if (!params.other.empty() && !valid_track_name(params.other)) {
+        return fail(command, "apply_mix.other must be 1-256 characters without NUL.");
+      }
+      if (!params.dest_name.empty() && !valid_track_name(params.dest_name)) {
+        return fail(command, "apply_mix.destName must be 1-256 characters without NUL.");
+      }
+      MixSpec spec;
+      spec.intent = *mix_intent_from_name(params.intent);
+      spec.track_id = params.track_id;
+      spec.target = params.target;
+      spec.other_track_id = params.other_track_id;
+      spec.other = params.other;
+      spec.dest_track_id = params.dest_track_id;
+      spec.dest_name = params.dest_name;
+      spec.amount = params.amount.value_or(kDefaultMixAmount);
+      spec.pan = params.pan;
+      spec.gain_db = params.gain_db;
+      spec.band = params.band;
+      const std::string error = validate_mix_spec(spec, spec.intent != MixIntent::BalanceTracks);
+      if (!error.empty()) {
+        return fail(command, error.c_str());
       }
       return DecodeResult{true, command, {}};
     }

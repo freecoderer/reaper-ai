@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>reaper-ai</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="top">
+        <div class="brand">
+          <span class="mark" aria-hidden="true"></span>
+          <div>
+            <h1>reaper-ai</h1>
+            <p class="tag">Natural-language production · REAPER stays the editor</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div id="connection" class="pill disconnected" role="status">Disconnected</div>
+          <button type="button" id="undo" class="ghost">Undo</button>
+          <button type="button" id="redo" class="ghost">Redo</button>
+          <button type="button" id="retry" class="ghost">Retry</button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="chat-panel" aria-label="Conversation">
+          <ol id="turns" class="turns"></ol>
+          <form id="composer" class="composer">
+            <label class="sr-only" for="utterance">Instruction</label>
+            <textarea
+              id="utterance"
+              name="utterance"
+              rows="2"
+              placeholder="Set tempo to 92."
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-row">
+              <div id="hints" class="hints"></div>
+              <button type="submit" id="send">Send</button>
+            </div>
+          </form>
+        </section>
+
+        <aside class="side" aria-label="Session">
+          <section>
+            <h2>Project</h2>
+            <div id="project" class="card muted">Waiting for REAPER…</div>
+          </section>
+          <section>
+            <h2>Plan</h2>
+            <pre id="plan" class="card code">No plan yet.</pre>
+          </section>
+          <section>
+            <h2>Result</h2>
+            <pre id="result" class="card code">No result yet.</pre>
+          </section>
+          <section id="error-section" hidden>
+            <h2>Error</h2>
+            <div id="error" class="card error" role="alert"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

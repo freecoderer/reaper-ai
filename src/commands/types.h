@@ -1,6 +1,9 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace rpos {
 
@@ -9,16 +12,245 @@ enum class CommandType {
   CreateTrack,
   GetProjectState,
   Undo,
+  Redo,
+  RenameTrack,
+  DeleteTrack,
+  SetTrackVolume,
+  SetTrackPan,
+  Play,
+  Stop,
+  CreateMarker,
+  DeleteMarker,
+  CreateRegion,
+  DeleteRegion,
+  CreateMidiItem,
+  InsertMidiNote,
+  GetMidiNotes,
+  DeleteMidiNote,
+  MoveMidiNote,
+  SetMidiVelocity,
+  CreateSection,
+  DeleteSection,
+  ExecuteTransaction,
+  GetHistory,
+  CreateChordProgression,
+  SetTempo,
+  AnalyzeSource,
+  SelectItem,
+  CreateAudioItem,
+  CreateAccompaniment,
+  TransformSection,
+  ApplyMix,
+};
+
+const char* command_type_name(CommandType type);
+std::optional<CommandType> command_type_from_name(const std::string& name);
+bool command_forbidden_in_transaction(CommandType type);
+
+struct MusicalPositionFields {
+  std::optional<int> bar;
+  std::optional<int> beat;
+  std::optional<int> tick;
+};
+
+struct TimeSpec {
+  MusicalPositionFields start;
+  std::optional<double> start_seconds;
+  std::optional<double> length_seconds;
+  std::optional<double> length_beats;
+  std::optional<double> length_qn;
+  std::optional<double> length_bars;
 };
 
 struct CreateTrackParams {
   std::string name;
 };
 
+struct RenameTrackParams {
+  std::string track_id;
+  std::string name;
+};
+
+struct DeleteTrackParams {
+  std::string track_id;
+};
+
+struct SetTrackVolumeParams {
+  std::string track_id;
+  std::optional<double> volume;
+};
+
+struct SetTrackPanParams {
+  std::string track_id;
+  std::optional<double> pan;
+};
+
+struct CreateMarkerParams {
+  std::string name;
+  std::optional<double> position_seconds;
+};
+
+struct DeleteMarkerParams {
+  std::string marker_id;
+};
+
+struct CreateRegionParams {
+  std::string name;
+  std::optional<double> start_seconds;
+  std::optional<double> end_seconds;
+};
+
+struct DeleteRegionParams {
+  std::string region_id;
+};
+
+struct CreateMidiItemParams {
+  std::string track_id;
+  TimeSpec time;
+};
+
+struct InsertMidiNoteParams {
+  std::string item_id;
+  std::optional<int> pitch;
+  std::optional<int> velocity;
+  std::optional<int> channel;
+  TimeSpec time;
+};
+
+struct GetMidiNotesParams {
+  std::string item_id;
+};
+
+struct DeleteMidiNoteParams {
+  std::string item_id;
+  std::string note_id;
+};
+
+struct MoveMidiNoteParams {
+  std::string item_id;
+  std::string note_id;
+  TimeSpec time;
+};
+
+struct SetMidiVelocityParams {
+  std::string item_id;
+  std::string note_id;
+  std::optional<int> velocity;
+};
+
+struct CreateSectionParams {
+  std::string name;
+  std::string section_type;
+  TimeSpec time;
+};
+
+struct DeleteSectionParams {
+  std::string section_id;
+};
+
+struct ExecuteTransactionParams {
+  std::string instruction;
+  std::vector<nlohmann::json> commands;
+};
+
+struct SetTempoParams {
+  std::optional<double> bpm;
+};
+
+struct AnalyzeSourceParams {
+  std::string item_id;
+  std::string track_id;
+};
+
+struct SelectItemParams {
+  std::string item_id;
+};
+
+struct CreateAudioItemParams {
+  std::string track_id;
+  std::string path;
+  std::optional<double> start_seconds;
+};
+
+struct CreateAccompanimentParams {
+  std::string item_id;
+  std::string track_id;
+  std::vector<std::string> roles;
+  std::optional<double> density;
+  std::string track_name;
+};
+
+struct TransformSectionParams {
+  std::string transform;
+  std::string section_id;
+  std::string section_type;
+  std::optional<int> occurrence;
+  std::optional<double> amount;
+  std::string layer_role;
+  std::optional<double> bars;
+  std::string track_id;
+};
+
+struct ApplyMixParams {
+  std::string intent;
+  std::string track_id;
+  std::string target;
+  std::string other_track_id;
+  std::string other;
+  std::string dest_track_id;
+  std::string dest_name;
+  std::optional<double> amount;
+  std::optional<double> pan;
+  std::optional<double> gain_db;
+  std::string band;
+};
+
+struct CreateChordProgressionParams {
+  std::string track_id;
+  std::string track_name;
+  std::string key;
+  std::string mode;
+  std::vector<std::string> progression;
+  std::optional<double> bars;
+  std::optional<int> octave;
+  std::string voicing;
+  std::optional<int> inversion;
+  std::optional<bool> voice_leading;
+  std::optional<bool> include_bass;
+  std::optional<int> velocity;
+  std::optional<int> channel;
+  TimeSpec time;
+};
+
 struct Command {
   std::string request_id;
   CommandType type{};
   CreateTrackParams create_track;
+  RenameTrackParams rename_track;
+  DeleteTrackParams delete_track;
+  SetTrackVolumeParams set_track_volume;
+  SetTrackPanParams set_track_pan;
+  CreateMarkerParams create_marker;
+  DeleteMarkerParams delete_marker;
+  CreateRegionParams create_region;
+  DeleteRegionParams delete_region;
+  CreateMidiItemParams create_midi_item;
+  InsertMidiNoteParams insert_midi_note;
+  GetMidiNotesParams get_midi_notes;
+  DeleteMidiNoteParams delete_midi_note;
+  MoveMidiNoteParams move_midi_note;
+  SetMidiVelocityParams set_midi_velocity;
+  CreateSectionParams create_section;
+  DeleteSectionParams delete_section;
+  ExecuteTransactionParams execute_transaction;
+  CreateChordProgressionParams create_chord_progression;
+  SetTempoParams set_tempo;
+  AnalyzeSourceParams analyze_source;
+  SelectItemParams select_item;
+  CreateAudioItemParams create_audio_item;
+  CreateAccompanimentParams create_accompaniment;
+  TransformSectionParams transform_section;
+  ApplyMixParams apply_mix;
 };
 
 }  // namespace rpos

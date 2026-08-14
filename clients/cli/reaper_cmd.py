@@ -77,20 +77,199 @@ def wait_for_server(host: str, port: int, seconds: float = 10.0) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Send a command to reaper_production_os")
-    parser.add_argument("type", choices=["ping", "create_track", "get_project_state", "undo"])
-    parser.add_argument("name", nargs="?", help="track name for create_track")
+    parser.add_argument(
+        "type",
+        choices=[
+            "ping",
+            "create_track",
+            "get_project_state",
+            "undo",
+            "redo",
+            "rename_track",
+            "delete_track",
+            "set_track_volume",
+            "set_track_pan",
+            "play",
+            "stop",
+            "create_marker",
+            "delete_marker",
+            "create_region",
+            "delete_region",
+            "create_midi_item",
+            "insert_midi_note",
+            "get_midi_notes",
+            "delete_midi_note",
+            "move_midi_note",
+            "set_midi_velocity",
+            "create_section",
+            "delete_section",
+            "execute_transaction",
+            "get_history",
+            "create_chord_progression",
+            "set_tempo",
+            "analyze_source",
+            "select_item",
+            "create_audio_item",
+            "create_accompaniment",
+        ],
+    )
+    parser.add_argument("args", nargs="*", help="command arguments (name, trackId, values)")
     parser.add_argument("--host", default=HOST)
     parser.add_argument("--port", type=int, default=PORT)
-    args = parser.parse_args(argv)
+    parsed = parser.parse_args(argv)
 
     parameters = None
-    if args.type == "create_track":
-        if not args.name:
+    extra = parsed.args
+    if parsed.type == "create_track":
+        if len(extra) != 1:
             parser.error("create_track requires a track name")
-        parameters = {"name": args.name}
+        parameters = {"name": extra[0]}
+    elif parsed.type == "rename_track":
+        if len(extra) != 2:
+            parser.error("rename_track requires trackId and name")
+        parameters = {"trackId": extra[0], "name": extra[1]}
+    elif parsed.type == "delete_track":
+        if len(extra) != 1:
+            parser.error("delete_track requires trackId")
+        parameters = {"trackId": extra[0]}
+    elif parsed.type == "set_track_volume":
+        if len(extra) != 2:
+            parser.error("set_track_volume requires trackId and volume")
+        parameters = {"trackId": extra[0], "volume": float(extra[1])}
+    elif parsed.type == "set_track_pan":
+        if len(extra) != 2:
+            parser.error("set_track_pan requires trackId and pan")
+        parameters = {"trackId": extra[0], "pan": float(extra[1])}
+    elif parsed.type == "create_marker":
+        if len(extra) != 2:
+            parser.error("create_marker requires name and positionSeconds")
+        parameters = {"name": extra[0], "positionSeconds": float(extra[1])}
+    elif parsed.type == "delete_marker":
+        if len(extra) != 1:
+            parser.error("delete_marker requires markerId")
+        parameters = {"markerId": extra[0]}
+    elif parsed.type == "create_region":
+        if len(extra) != 3:
+            parser.error("create_region requires name, startSeconds, and endSeconds")
+        parameters = {
+            "name": extra[0],
+            "startSeconds": float(extra[1]),
+            "endSeconds": float(extra[2]),
+        }
+    elif parsed.type == "delete_region":
+        if len(extra) != 1:
+            parser.error("delete_region requires regionId")
+        parameters = {"regionId": extra[0]}
+    elif parsed.type == "create_midi_item":
+        if len(extra) != 3:
+            parser.error("create_midi_item requires trackId, startSeconds, and lengthSeconds")
+        parameters = {
+            "trackId": extra[0],
+            "startSeconds": float(extra[1]),
+            "lengthSeconds": float(extra[2]),
+        }
+    elif parsed.type == "insert_midi_note":
+        if len(extra) < 5:
+            parser.error("insert_midi_note requires itemId pitch bar beat lengthBeats")
+        parameters = {
+            "itemId": extra[0],
+            "pitch": int(extra[1]),
+            "start": {"bar": int(extra[2]), "beat": int(extra[3])},
+            "lengthBeats": float(extra[4]),
+        }
+        if len(extra) >= 6:
+            parameters["velocity"] = int(extra[5])
+    elif parsed.type == "get_midi_notes":
+        if len(extra) != 1:
+            parser.error("get_midi_notes requires itemId")
+        parameters = {"itemId": extra[0]}
+    elif parsed.type == "delete_midi_note":
+        if len(extra) != 2:
+            parser.error("delete_midi_note requires itemId and noteId")
+        parameters = {"itemId": extra[0], "noteId": extra[1]}
+    elif parsed.type == "move_midi_note":
+        if len(extra) < 4:
+            parser.error("move_midi_note requires itemId noteId bar beat")
+        parameters = {
+            "itemId": extra[0],
+            "noteId": extra[1],
+            "start": {"bar": int(extra[2]), "beat": int(extra[3])},
+        }
+        if len(extra) >= 5:
+            parameters["lengthBeats"] = float(extra[4])
+    elif parsed.type == "set_midi_velocity":
+        if len(extra) != 3:
+            parser.error("set_midi_velocity requires itemId noteId velocity")
+        parameters = {"itemId": extra[0], "noteId": extra[1], "velocity": int(extra[2])}
+    elif parsed.type == "create_section":
+        if len(extra) != 4:
+            parser.error("create_section requires name type bar lengthBars")
+        parameters = {
+            "name": extra[0],
+            "type": extra[1],
+            "start": {"bar": int(extra[2])},
+            "lengthBars": float(extra[3]),
+        }
+    elif parsed.type == "delete_section":
+        if len(extra) != 1:
+            parser.error("delete_section requires sectionId")
+        parameters = {"sectionId": extra[0]}
+    elif parsed.type == "execute_transaction":
+        if len(extra) != 2:
+            parser.error("execute_transaction requires instruction and a JSON commands array")
+        parameters = {"instruction": extra[0], "commands": json.loads(extra[1])}
+    elif parsed.type == "create_chord_progression":
+        if len(extra) < 4:
+            parser.error("create_chord_progression requires key mode I,V,vi,IV bars")
+        parameters = {
+            "key": extra[0],
+            "mode": extra[1],
+            "progression": [part.strip() for part in extra[2].split(",") if part.strip()],
+            "bars": float(extra[3]),
+        }
+        if len(extra) >= 5:
+            parameters["trackName"] = extra[4]
+    elif parsed.type == "set_tempo":
+        if len(extra) != 1:
+            parser.error("set_tempo requires bpm")
+        parameters = {"bpm": float(extra[0])}
+    elif parsed.type == "analyze_source":
+        parameters = {}
+        if len(extra) == 1:
+            if extra[0].startswith("track_"):
+                parameters["trackId"] = extra[0]
+            else:
+                parameters["itemId"] = extra[0]
+        elif len(extra) > 1:
+            parser.error("analyze_source takes optional itemId or trackId")
+    elif parsed.type == "select_item":
+        if len(extra) != 1:
+            parser.error("select_item requires itemId")
+        parameters = {"itemId": extra[0]}
+    elif parsed.type == "create_audio_item":
+        if len(extra) < 2:
+            parser.error("create_audio_item requires trackId and wav path")
+        parameters = {"trackId": extra[0], "path": extra[1]}
+        if len(extra) >= 3:
+            parameters["startSeconds"] = float(extra[2])
+    elif parsed.type == "create_accompaniment":
+        parameters = {"roles": ["drums"]}
+        if extra:
+            if extra[0].startswith("item_"):
+                parameters["itemId"] = extra[0]
+            elif extra[0].startswith("track_"):
+                parameters["trackId"] = extra[0]
+            else:
+                parameters["roles"] = [part.strip() for part in extra[0].split(",") if part.strip()]
+        if len(extra) >= 2:
+            if extra[1].startswith("item_"):
+                parameters["itemId"] = extra[1]
+            elif extra[1].startswith("track_"):
+                parameters["trackId"] = extra[1]
 
-    with ReaperClient(args.host, args.port) as client:
-        response = client.request(args.type, parameters)
+    timeout = 25.0 if parsed.type in {"analyze_source", "create_accompaniment"} else 6.0
+    with ReaperClient(parsed.host, parsed.port, timeout=timeout) as client:
+        response = client.request(parsed.type, parameters)
     json.dump(response, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0 if response.get("success") else 1

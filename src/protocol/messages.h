@@ -13,9 +13,21 @@ inline constexpr const char* kErrorInvalidRequest = "INVALID_REQUEST";
 inline constexpr const char* kErrorUnknownCommand = "UNKNOWN_COMMAND";
 inline constexpr const char* kErrorValidation = "VALIDATION_ERROR";
 inline constexpr const char* kErrorNothingToUndo = "NOTHING_TO_UNDO";
+inline constexpr const char* kErrorNothingToRedo = "NOTHING_TO_REDO";
+inline constexpr const char* kErrorTrackNotFound = "TRACK_NOT_FOUND";
+inline constexpr const char* kErrorMarkerNotFound = "MARKER_NOT_FOUND";
+inline constexpr const char* kErrorRegionNotFound = "REGION_NOT_FOUND";
+inline constexpr const char* kErrorItemNotFound = "ITEM_NOT_FOUND";
+inline constexpr const char* kErrorNoteNotFound = "NOTE_NOT_FOUND";
+inline constexpr const char* kErrorNotMidiItem = "NOT_MIDI_ITEM";
+inline constexpr const char* kErrorSectionNotFound = "SECTION_NOT_FOUND";
 inline constexpr const char* kErrorTimeout = "TIMEOUT";
 inline constexpr const char* kErrorReaperApi = "REAPER_API_ERROR";
 inline constexpr const char* kErrorInternal = "INTERNAL_ERROR";
+inline constexpr const char* kErrorNoSource = "NO_SOURCE";
+inline constexpr const char* kErrorEmptyItem = "EMPTY_ITEM";
+inline constexpr const char* kErrorAudioRead = "AUDIO_READ_ERROR";
+inline constexpr const char* kErrorFileNotFound = "FILE_NOT_FOUND";
 
 struct ErrorInfo {
   std::string code;

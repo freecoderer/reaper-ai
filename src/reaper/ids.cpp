@@ -6,15 +6,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <string>
 
 namespace rpos {
+namespace {
 
-std::string make_track_id(MediaTrack* track) {
-  if (!track || !GetTrackGUID || !guidToString) {
-    return {};
-  }
-  GUID* guid = GetTrackGUID(track);
-  if (!guid) {
+std::string format_guid_id(const char* prefix, const GUID* guid) {
+  if (!guid || !guidToString) {
     return {};
   }
   char dest[64];
@@ -33,7 +31,32 @@ std::string make_track_id(MediaTrack* track) {
   if (raw.empty()) {
     return {};
   }
-  return "track_" + raw;
+  return std::string(prefix) + raw;
+}
+
+}  // namespace
+
+std::string make_track_id(MediaTrack* track) {
+  if (!track || !GetTrackGUID) {
+    return {};
+  }
+  return format_guid_id("track_", GetTrackGUID(track));
+}
+
+std::string make_item_id(MediaItem* item) {
+  if (!item || !GetSetMediaItemInfo) {
+    return {};
+  }
+  GUID* guid = static_cast<GUID*>(GetSetMediaItemInfo(item, "GUID", nullptr));
+  return format_guid_id("item_", guid);
+}
+
+std::string make_marker_id(int displayed_index) {
+  return "marker_" + std::to_string(displayed_index);
+}
+
+std::string make_region_id(int displayed_index) {
+  return "region_" + std::to_string(displayed_index);
 }
 
 std::string read_track_name(MediaTrack* track) {

@@ -1,5 +1,7 @@
 #pragma once
 
+class MediaTrack;
+
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,10 +12,32 @@ struct TrackInfo {
   std::string id;
   int index = 0;
   std::string name;
+  double volume = 1.0;
+  double pan = 0.0;
+  bool mute = false;
+  bool solo = false;
+};
+
+struct TransportInfo {
+  bool playing = false;
+  bool paused = false;
+  bool recording = false;
 };
 
 std::optional<TrackInfo> insert_named_track(const std::string& name);
+std::optional<TrackInfo> rename_track(const std::string& track_id, const std::string& name);
+bool delete_track(const std::string& track_id);
+std::optional<TrackInfo> set_track_volume(const std::string& track_id, double volume);
+std::optional<TrackInfo> set_track_pan(const std::string& track_id, double pan);
 std::vector<TrackInfo> list_tracks();
 std::optional<TrackInfo> inspect_track_at(int index);
+std::optional<TrackInfo> find_track_info(const std::string& track_id);
+MediaTrack* find_track_by_id(const std::string& track_id, int* index_out = nullptr);
+void refresh_reaper_ui();
+double project_length_seconds();
+TransportInfo inspect_transport();
+void transport_play();
+void transport_stop();
+std::optional<double> set_project_tempo(double bpm);
 
 }  // namespace rpos

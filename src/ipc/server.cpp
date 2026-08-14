@@ -89,7 +89,14 @@ void handle_client(SOCKET client) {
       if (!validated.ok) {
         response = validated.error;
       } else {
-        response = submit_and_wait(validated.command, std::chrono::milliseconds(kExecuteTimeoutMs));
+        int timeout_ms = kExecuteTimeoutMs;
+        if (validated.command.type == CommandType::AnalyzeSource ||
+            validated.command.type == CommandType::CreateAccompaniment ||
+            validated.command.type == CommandType::TransformSection ||
+            validated.command.type == CommandType::ApplyMix) {
+          timeout_ms = kAnalyzeTimeoutMs;
+        }
+        response = submit_and_wait(validated.command, std::chrono::milliseconds(timeout_ms));
       }
     }
 

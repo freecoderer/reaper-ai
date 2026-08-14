@@ -1,10 +1,389 @@
 #include "protocol/json_codec.h"
 
+#include <cmath>
+#include <limits>
+#include <optional>
 #include <nlohmann/json.hpp>
 
 namespace rpos {
 
 using nlohmann::json;
+
+namespace {
+
+std::optional<int> json_int(const json& value) {
+  if (value.is_number_integer()) {
+    return value.get<int>();
+  }
+  if (!value.is_number()) {
+    return std::nullopt;
+  }
+  const double number = value.get<double>();
+  if (!std::isfinite(number) || number != std::floor(number) ||
+      number < static_cast<double>(std::numeric_limits<int>::min()) ||
+      number > static_cast<double>(std::numeric_limits<int>::max())) {
+    return std::nullopt;
+  }
+  return static_cast<int>(number);
+}
+
+std::optional<int> json_int_field(const json& object, const char* key) {
+  if (!object.contains(key)) {
+    return std::nullopt;
+  }
+  return json_int(object[key]);
+}
+
+void parse_time_spec(const json& params, TimeSpec& spec) {
+  if (params.contains("startSeconds") && params["startSeconds"].is_number()) {
+    spec.start_seconds = params["startSeconds"].get<double>();
+  }
+  if (params.contains("lengthSeconds") && params["lengthSeconds"].is_number()) {
+    spec.length_seconds = params["lengthSeconds"].get<double>();
+  }
+  if (params.contains("lengthBeats") && params["lengthBeats"].is_number()) {
+    spec.length_beats = params["lengthBeats"].get<double>();
+  }
+  if (params.contains("lengthQn") && params["lengthQn"].is_number()) {
+    spec.length_qn = params["lengthQn"].get<double>();
+  }
+  if (params.contains("lengthBars") && params["lengthBars"].is_number()) {
+    spec.length_bars = params["lengthBars"].get<double>();
+  }
+  if (params.contains("start") && params["start"].is_object()) {
+    const json& start = params["start"];
+    spec.start.bar = json_int_field(start, "bar");
+    spec.start.beat = json_int_field(start, "beat");
+    spec.start.tick = json_int_field(start, "tick");
+  }
+}
+
+}  // namespace
+
+DecodeResult parse_command_object(const std::string& request_id, const json& command_json) {
+  if (!command_json.is_object()) {
+    return DecodeResult{false, {}, make_error(request_id, kErrorInvalidRequest, "command must be an object.")};
+  }
+  if (!command_json.contains("type") || !command_json["type"].is_string()) {
+    return DecodeResult{false, {}, make_error(request_id, kErrorInvalidRequest, "command.type must be a string.")};
+  }
+
+  const std::string type = command_json["type"].get<std::string>();
+  const auto parsed_type = command_type_from_name(type);
+  if (!parsed_type) {
+    return DecodeResult{
+        false, {}, make_error(request_id, kErrorUnknownCommand, "Unknown command type: " + type + ".")};
+  }
+
+  json params = json::object();
+  if (command_json.contains("parameters")) {
+    if (!command_json["parameters"].is_object()) {
+      return DecodeResult{
+          false, {}, make_error(request_id, kErrorInvalidRequest, "command.parameters must be an object.")};
+    }
+    params = command_json["parameters"];
+  }
+
+  Command command;
+  command.request_id = request_id;
+  command.type = *parsed_type;
+
+  switch (command.type) {
+    case CommandType::Ping:
+    case CommandType::GetProjectState:
+    case CommandType::Undo:
+    case CommandType::Redo:
+    case CommandType::Play:
+    case CommandType::Stop:
+    case CommandType::GetHistory:
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateTrack:
+      if (params.contains("name") && params["name"].is_string()) {
+        command.create_track.name = params["name"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::RenameTrack:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.rename_track.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("name") && params["name"].is_string()) {
+        command.rename_track.name = params["name"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteTrack:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.delete_track.track_id = params["trackId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetTrackVolume:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.set_track_volume.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("volume") && params["volume"].is_number()) {
+        command.set_track_volume.volume = params["volume"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetTrackPan:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.set_track_pan.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("pan") && params["pan"].is_number()) {
+        command.set_track_pan.pan = params["pan"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateMarker:
+      if (params.contains("name") && params["name"].is_string()) {
+        command.create_marker.name = params["name"].get<std::string>();
+      }
+      if (params.contains("positionSeconds") && params["positionSeconds"].is_number()) {
+        command.create_marker.position_seconds = params["positionSeconds"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteMarker:
+      if (params.contains("markerId") && params["markerId"].is_string()) {
+        command.delete_marker.marker_id = params["markerId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateRegion:
+      if (params.contains("name") && params["name"].is_string()) {
+        command.create_region.name = params["name"].get<std::string>();
+      }
+      if (params.contains("startSeconds") && params["startSeconds"].is_number()) {
+        command.create_region.start_seconds = params["startSeconds"].get<double>();
+      }
+      if (params.contains("endSeconds") && params["endSeconds"].is_number()) {
+        command.create_region.end_seconds = params["endSeconds"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteRegion:
+      if (params.contains("regionId") && params["regionId"].is_string()) {
+        command.delete_region.region_id = params["regionId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateMidiItem:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.create_midi_item.track_id = params["trackId"].get<std::string>();
+      }
+      parse_time_spec(params, command.create_midi_item.time);
+      return DecodeResult{true, command, {}};
+    case CommandType::InsertMidiNote:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.insert_midi_note.item_id = params["itemId"].get<std::string>();
+      }
+      command.insert_midi_note.pitch = json_int_field(params, "pitch");
+      command.insert_midi_note.velocity = json_int_field(params, "velocity");
+      command.insert_midi_note.channel = json_int_field(params, "channel");
+      parse_time_spec(params, command.insert_midi_note.time);
+      return DecodeResult{true, command, {}};
+    case CommandType::GetMidiNotes:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.get_midi_notes.item_id = params["itemId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteMidiNote:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.delete_midi_note.item_id = params["itemId"].get<std::string>();
+      }
+      if (params.contains("noteId") && params["noteId"].is_string()) {
+        command.delete_midi_note.note_id = params["noteId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::MoveMidiNote:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.move_midi_note.item_id = params["itemId"].get<std::string>();
+      }
+      if (params.contains("noteId") && params["noteId"].is_string()) {
+        command.move_midi_note.note_id = params["noteId"].get<std::string>();
+      }
+      parse_time_spec(params, command.move_midi_note.time);
+      return DecodeResult{true, command, {}};
+    case CommandType::SetMidiVelocity:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.set_midi_velocity.item_id = params["itemId"].get<std::string>();
+      }
+      if (params.contains("noteId") && params["noteId"].is_string()) {
+        command.set_midi_velocity.note_id = params["noteId"].get<std::string>();
+      }
+      command.set_midi_velocity.velocity = json_int_field(params, "velocity");
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateSection:
+      if (params.contains("name") && params["name"].is_string()) {
+        command.create_section.name = params["name"].get<std::string>();
+      }
+      if (params.contains("type") && params["type"].is_string()) {
+        command.create_section.section_type = params["type"].get<std::string>();
+      }
+      parse_time_spec(params, command.create_section.time);
+      return DecodeResult{true, command, {}};
+    case CommandType::DeleteSection:
+      if (params.contains("sectionId") && params["sectionId"].is_string()) {
+        command.delete_section.section_id = params["sectionId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ExecuteTransaction:
+      if (params.contains("instruction") && params["instruction"].is_string()) {
+        command.execute_transaction.instruction = params["instruction"].get<std::string>();
+      }
+      if (params.contains("commands") && params["commands"].is_array()) {
+        for (const json& nested : params["commands"]) {
+          command.execute_transaction.commands.push_back(nested);
+        }
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateChordProgression:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.create_chord_progression.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("trackName") && params["trackName"].is_string()) {
+        command.create_chord_progression.track_name = params["trackName"].get<std::string>();
+      }
+      if (params.contains("key") && params["key"].is_string()) {
+        command.create_chord_progression.key = params["key"].get<std::string>();
+      }
+      if (params.contains("mode") && params["mode"].is_string()) {
+        command.create_chord_progression.mode = params["mode"].get<std::string>();
+      }
+      if (params.contains("progression") && params["progression"].is_array()) {
+        for (const json& item : params["progression"]) {
+          if (item.is_string()) {
+            command.create_chord_progression.progression.push_back(item.get<std::string>());
+          }
+        }
+      }
+      if (params.contains("bars") && params["bars"].is_number()) {
+        command.create_chord_progression.bars = params["bars"].get<double>();
+      }
+      command.create_chord_progression.octave = json_int_field(params, "octave");
+      if (params.contains("voicing") && params["voicing"].is_string()) {
+        command.create_chord_progression.voicing = params["voicing"].get<std::string>();
+      }
+      command.create_chord_progression.inversion = json_int_field(params, "inversion");
+      if (params.contains("voiceLeading") && params["voiceLeading"].is_boolean()) {
+        command.create_chord_progression.voice_leading = params["voiceLeading"].get<bool>();
+      }
+      if (params.contains("includeBass") && params["includeBass"].is_boolean()) {
+        command.create_chord_progression.include_bass = params["includeBass"].get<bool>();
+      }
+      command.create_chord_progression.velocity = json_int_field(params, "velocity");
+      command.create_chord_progression.channel = json_int_field(params, "channel");
+      parse_time_spec(params, command.create_chord_progression.time);
+      return DecodeResult{true, command, {}};
+    case CommandType::SetTempo:
+      if (params.contains("bpm") && params["bpm"].is_number()) {
+        command.set_tempo.bpm = params["bpm"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::AnalyzeSource:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.analyze_source.item_id = params["itemId"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.analyze_source.track_id = params["trackId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SelectItem:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.select_item.item_id = params["itemId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateAudioItem:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.create_audio_item.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("path") && params["path"].is_string()) {
+        command.create_audio_item.path = params["path"].get<std::string>();
+      }
+      if (params.contains("startSeconds") && params["startSeconds"].is_number()) {
+        command.create_audio_item.start_seconds = params["startSeconds"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::CreateAccompaniment:
+      if (params.contains("itemId") && params["itemId"].is_string()) {
+        command.create_accompaniment.item_id = params["itemId"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.create_accompaniment.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("roles") && params["roles"].is_array()) {
+        for (const json& item : params["roles"]) {
+          if (item.is_string()) {
+            command.create_accompaniment.roles.push_back(item.get<std::string>());
+          }
+        }
+      }
+      if (params.contains("density") && params["density"].is_number()) {
+        command.create_accompaniment.density = params["density"].get<double>();
+      }
+      if (params.contains("trackName") && params["trackName"].is_string()) {
+        command.create_accompaniment.track_name = params["trackName"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::TransformSection:
+      if (params.contains("transform") && params["transform"].is_string()) {
+        command.transform_section.transform = params["transform"].get<std::string>();
+      }
+      if (params.contains("sectionId") && params["sectionId"].is_string()) {
+        command.transform_section.section_id = params["sectionId"].get<std::string>();
+      }
+      if (params.contains("sectionType") && params["sectionType"].is_string()) {
+        command.transform_section.section_type = params["sectionType"].get<std::string>();
+      }
+      command.transform_section.occurrence = json_int_field(params, "occurrence");
+      if (params.contains("amount") && params["amount"].is_number()) {
+        command.transform_section.amount = params["amount"].get<double>();
+      }
+      if (params.contains("layerRole") && params["layerRole"].is_string()) {
+        command.transform_section.layer_role = params["layerRole"].get<std::string>();
+      } else if (params.contains("role") && params["role"].is_string()) {
+        command.transform_section.layer_role = params["role"].get<std::string>();
+      }
+      if (params.contains("bars") && params["bars"].is_number()) {
+        command.transform_section.bars = params["bars"].get<double>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.transform_section.track_id = params["trackId"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ApplyMix:
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.apply_mix.intent = params["intent"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.apply_mix.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("target") && params["target"].is_string()) {
+        command.apply_mix.target = params["target"].get<std::string>();
+      }
+      if (params.contains("otherTrackId") && params["otherTrackId"].is_string()) {
+        command.apply_mix.other_track_id = params["otherTrackId"].get<std::string>();
+      }
+      if (params.contains("other") && params["other"].is_string()) {
+        command.apply_mix.other = params["other"].get<std::string>();
+      }
+      if (params.contains("destTrackId") && params["destTrackId"].is_string()) {
+        command.apply_mix.dest_track_id = params["destTrackId"].get<std::string>();
+      }
+      if (params.contains("destName") && params["destName"].is_string()) {
+        command.apply_mix.dest_name = params["destName"].get<std::string>();
+      }
+      if (params.contains("amount") && params["amount"].is_number()) {
+        command.apply_mix.amount = params["amount"].get<double>();
+      }
+      if (params.contains("pan") && params["pan"].is_number()) {
+        command.apply_mix.pan = params["pan"].get<double>();
+      }
+      if (params.contains("gainDb") && params["gainDb"].is_number()) {
+        command.apply_mix.gain_db = params["gainDb"].get<double>();
+      }
+      if (params.contains("band") && params["band"].is_string()) {
+        command.apply_mix.band = params["band"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+  }
+
+  return DecodeResult{
+      false, {}, make_error(request_id, kErrorUnknownCommand, "Unknown command type: " + type + ".")};
+}
 
 DecodeResult parse_request_line(const std::string& raw_line) {
   std::string line = raw_line;
@@ -29,45 +408,7 @@ DecodeResult parse_request_line(const std::string& raw_line) {
     return DecodeResult{false, {}, make_error(request_id, kErrorInvalidRequest, "command must be an object.")};
   }
 
-  const json& command_json = j["command"];
-  if (!command_json.contains("type") || !command_json["type"].is_string()) {
-    return DecodeResult{false, {}, make_error(request_id, kErrorInvalidRequest, "command.type must be a string.")};
-  }
-
-  const std::string type = command_json["type"].get<std::string>();
-  json params = json::object();
-  if (command_json.contains("parameters")) {
-    if (!command_json["parameters"].is_object()) {
-      return DecodeResult{false, {}, make_error(request_id, kErrorInvalidRequest, "command.parameters must be an object.")};
-    }
-    params = command_json["parameters"];
-  }
-
-  Command command;
-  command.request_id = request_id;
-
-  if (type == "ping") {
-    command.type = CommandType::Ping;
-    return DecodeResult{true, command, {}};
-  }
-  if (type == "get_project_state") {
-    command.type = CommandType::GetProjectState;
-    return DecodeResult{true, command, {}};
-  }
-  if (type == "undo") {
-    command.type = CommandType::Undo;
-    return DecodeResult{true, command, {}};
-  }
-  if (type == "create_track") {
-    command.type = CommandType::CreateTrack;
-    if (params.contains("name") && params["name"].is_string()) {
-      command.create_track.name = params["name"].get<std::string>();
-    }
-    return DecodeResult{true, command, {}};
-  }
-
-  return DecodeResult{
-      false, {}, make_error(request_id, kErrorUnknownCommand, "Unknown command type: " + type + ".")};
+  return parse_command_object(request_id, j["command"]);
 }
 
 std::string serialize_response(const Response& response) {

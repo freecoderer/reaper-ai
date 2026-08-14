@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""Unit tests for Phase 7 Production IR planning and compilation. No REAPER required."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from agent.compiler import compile_plan  # noqa: E402
+from agent.context import ConversationContext  # noqa: E402
+from agent.planner import match_mvp_utterance, plan_utterance  # noqa: E402
+from agent.providers import MockLlmProvider  # noqa: E402
+from agent.schemas import UnsupportedIntent, parse_production_plan  # noqa: E402
+
+
+def fail(message: str, payload: object | None = None) -> None:
+    print(f"FAIL: {message}", file=sys.stderr)
+    if payload is not None:
+        print(json.dumps(payload, indent=2, ensure_ascii=False), file=sys.stderr)
+    raise SystemExit(1)
+
+
+def check(cond: bool, message: str, payload: object | None = None) -> None:
+    if not cond:
+        fail(message, payload)
+
+
+def main() -> int:
+    piano_state = {
+        "tempo": 120.0,
+        "tracks": [{"id": "track_piano", "name": "Piano", "volume": 1.0, "items": []}],
+    }
+    context = ConversationContext(last_track_id="track_piano")
+
+    for utterance in (
+        "Set tempo to 92.",
+        "Set the tempo to 92.",
+        "set tempo to 92 bpm",
+    ):
+        plan = match_mvp_utterance(utterance)
+        check(plan is not None, f"matcher missed tempo utterance: {utterance!r}")
+        assert plan is not None
+        check(plan.intents[0].type == "SetTempo", "tempo intent type", plan.to_dict())
+        check(plan.intents[0].fields["bpm"] == 92.0, "tempo bpm", plan.to_dict())
+        commands = compile_plan(plan, ConversationContext(), {"tempo": 120, "tracks": []})
+        check(commands == [{"type": "set_tempo", "parameters": {"bpm": 92.0}}], "tempo command", commands)
+
+    plan = match_mvp_utterance("Create a piano track.")
+    check(plan is not None and plan.intents[0].fields["name"] == "Piano", "piano track")
+    assert plan is not None
+    commands = compile_plan(plan, ConversationContext(), {"tracks": []})
+    check(commands == [{"type": "create_track", "parameters": {"name": "Piano"}}], "create_track command", commands)
+
+    plan = match_mvp_utterance("Create an 8-bar D major chord progression.")
+    check(plan is not None, "progression matcher")
+    assert plan is not None
+    commands = compile_plan(plan, context, piano_state)
+    check(len(commands) == 1, "one progression command", commands)
+    check(commands[0]["type"] == "create_chord_progression", "progression type", commands)
+    params = commands[0]["parameters"]
+    check(params["key"] == "D" and params["mode"] == "major", "key/mode", params)
+    check(params["bars"] == 8.0, "bars", params)
+    check(params["progression"] == ["I", "V", "vi", "IV"], "default progression", params)
+    check(params["trackId"] == "track_piano", "progression uses last track", params)
+
+    plan = match_mvp_utterance("Make it quieter.")
+    check(plan is not None, "quieter matcher")
+    assert plan is not None
+    commands = compile_plan(plan, context, piano_state)
+    check(commands[0]["type"] == "set_track_volume", "quieter compiles to volume", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_piano", "quieter target", commands)
+    check(abs(commands[0]["parameters"]["volume"] - 0.5) < 1e-9, "quieter factor 0.5", commands)
+
+    plan = match_mvp_utterance("Undo that.")
+    check(plan is not None and plan.intents[0].type == "Undo", "undo matcher")
+    assert plan is not None
+    check(compile_plan(plan, context, piano_state) == [{"type": "undo"}], "undo command")
+
+    drums_state = {
+        "tempo": 120.0,
+        "tracks": [
+            {
+                "id": "track_src",
+                "name": "Guitar",
+                "volume": 1.0,
+                "items": [{"id": "item_src", "type": "midi"}],
+            }
+        ],
+    }
+    drums_context = ConversationContext(last_track_id="track_src", last_item_id="item_src")
+    for utterance in ("Make drums that fit this.", "Generate a simple drum accompaniment."):
+        plan = match_mvp_utterance(utterance)
+        check(plan is not None, f"drums matcher missed {utterance!r}")
+        assert plan is not None
+        check(plan.intents[0].type == "CreateAccompaniment", "drums intent", plan.to_dict())
+        check(plan.intents[0].fields["roles"] == ["drums"], "drums roles", plan.to_dict())
+        commands = compile_plan(plan, drums_context, drums_state)
+        check(commands[0]["type"] == "create_accompaniment", "drums command type", commands)
+        check(commands[0]["parameters"]["roles"] == ["drums"], "drums command roles", commands)
+        check(commands[0]["parameters"]["itemId"] == "item_src", "drums uses last item", commands)
+
+    for utterance in (
+        "Add a simple bass that follows this but stays out of the way.",
+        "Add a bassline.",
+    ):
+        plan = match_mvp_utterance(utterance)
+        check(plan is not None, f"bass matcher missed {utterance!r}")
+        assert plan is not None
+        check(plan.intents[0].fields["roles"] == ["bass"], "bass roles", plan.to_dict())
+        commands = compile_plan(plan, drums_context, drums_state)
+        check(commands[0]["parameters"]["roles"] == ["bass"], "bass command roles", commands)
+
+    plan = match_mvp_utterance("Give me drums and bass for this.")
+    check(plan is not None, "drums+bass matcher")
+    assert plan is not None
+    check(plan.intents[0].fields["roles"] == ["drums", "bass"], "drums+bass roles", plan.to_dict())
+    commands = compile_plan(plan, drums_context, drums_state)
+    check(commands[0]["parameters"]["roles"] == ["drums", "bass"], "drums+bass command", commands)
+
+    arr_state = {
+        "tempo": 120.0,
+        "tracks": [
+            {
+                "id": "track_src",
+                "name": "Piano",
+                "volume": 1.0,
+                "items": [{"id": "item_src", "type": "midi"}],
+            }
+        ],
+        "sections": [
+            {"id": "section_v", "name": "Verse", "type": "verse", "startSeconds": 0.0, "lengthBars": 8},
+            {"id": "section_c1", "name": "Chorus 1", "type": "chorus", "startSeconds": 16.0, "lengthBars": 8},
+            {"id": "section_c2", "name": "Chorus 2", "type": "chorus", "startSeconds": 32.0, "lengthBars": 8},
+        ],
+    }
+    arr_context = ConversationContext(last_section_id="section_c1")
+
+    plan = match_mvp_utterance("Make the second chorus bigger.")
+    check(plan is not None, "bigger matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "IncreaseSectionEnergy", "bigger intent", plan.to_dict())
+    check(plan.intents[0].fields["sectionType"] == "chorus", "bigger section type", plan.to_dict())
+    check(plan.intents[0].fields["occurrence"] == 2, "bigger occurrence", plan.to_dict())
+    commands = compile_plan(plan, arr_context, arr_state)
+    check(commands[0]["type"] == "transform_section", "bigger command type", commands)
+    check(commands[0]["parameters"]["transform"] == "increase_energy", "bigger transform", commands)
+    check(commands[0]["parameters"]["sectionType"] == "chorus", "bigger sectionType", commands)
+    check(commands[0]["parameters"]["occurrence"] == 2, "bigger occurrence param", commands)
+
+    plan = match_mvp_utterance("Make the chorus bigger.")
+    check(plan is not None, "chorus bigger matcher")
+    assert plan is not None
+    commands = compile_plan(plan, arr_context, arr_state)
+    check(commands[0]["parameters"]["sectionId"] == "section_c2", "unspecified chorus is last", commands)
+
+    plan = match_mvp_utterance("Duplicate the verse with variation.")
+    check(plan is not None and plan.intents[0].type == "DuplicateWithVariation", "duplicate matcher")
+    assert plan is not None
+    commands = compile_plan(plan, arr_context, arr_state)
+    check(commands[0]["parameters"]["transform"] == "duplicate_with_variation", "duplicate transform", commands)
+
+    plan = match_mvp_utterance("Add a layer in the chorus.")
+    check(plan is not None and plan.intents[0].type == "AddLayer", "add layer matcher")
+    plan = match_mvp_utterance("Remove the extra layer from the chorus.")
+    check(plan is not None and plan.intents[0].type == "RemoveLayer", "remove layer matcher")
+    plan = match_mvp_utterance("Add a transition into the chorus.")
+    check(plan is not None and plan.intents[0].type == "AddTransition", "transition matcher")
+    assert plan is not None
+    commands = compile_plan(plan, arr_context, arr_state)
+    check(commands[0]["parameters"]["transform"] == "add_transition", "transition transform", commands)
+
+    check(match_mvp_utterance("synthesize a custom tape delay") is None, "unknown utterance")
+
+    undo_plan = match_mvp_utterance("Undo that.")
+    assert undo_plan is not None
+    try:
+        compile_plan(undo_plan, ConversationContext(), {"tracks": []})
+    except UnsupportedIntent:
+        fail("undo should not need a track")
+
+    quieter = match_mvp_utterance("Make it quieter.")
+    assert quieter is not None
+    try:
+        compile_plan(quieter, ConversationContext(), {"tracks": []})
+        fail("MakeQuieter without context should fail")
+    except UnsupportedIntent as exc:
+        check(exc.code == "COMPILE_ERROR", "compile error code", exc.code)
+
+    try:
+        parse_production_plan('{"intents":[{"type":"shell","command":"rm -rf /"}]}')
+        fail("shell intent must be rejected")
+    except UnsupportedIntent as exc:
+        check(exc.code == "INVALID_PLAN", "shell rejection code")
+
+    try:
+        parse_production_plan('{"intents":[{"type":"InsertGeneratedFX","source":"desc:1=gain"}]}')
+        fail("raw FX/DSP intents must be rejected")
+    except UnsupportedIntent:
+        pass
+
+    try:
+        parse_production_plan('{"intents":[{"type":"create_track","name":"Piano"}]}')
+        fail("Command IR type names must not pass as Production IR")
+    except UnsupportedIntent:
+        pass
+
+    fenced = parse_production_plan(
+        "```json\n{\"plan\":\"tempo\",\"intents\":[{\"type\":\"SetTempo\",\"bpm\":92}]}\n```"
+    )
+    check(fenced.intents[0].type == "SetTempo", "markdown fence stripped")
+
+    provider = MockLlmProvider()
+    planned = plan_utterance(
+        "Create a piano track.",
+        ConversationContext(),
+        {"tempo": 120, "tracks": []},
+        provider=provider,
+    )
+    check(planned.intents[0].type == "CreateTrack", "mock LLM piano", planned.to_dict())
+
+    planned = plan_utterance(
+        "Make it quieter.",
+        context,
+        piano_state,
+        provider=provider,
+    )
+    commands = compile_plan(planned, context, piano_state)
+    check(commands[0]["parameters"]["volume"] == 0.5, "mock quieter volume", commands)
+
+    planned = plan_utterance(
+        "Make drums that fit this.",
+        drums_context,
+        drums_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "CreateAccompaniment", "mock LLM drums", planned.to_dict())
+    commands = compile_plan(planned, drums_context, drums_state)
+    check(commands[0]["type"] == "create_accompaniment", "mock drums command", commands)
+
+    planned = plan_utterance(
+        "Give me drums and bass for this.",
+        drums_context,
+        drums_state,
+        provider=provider,
+    )
+    check(planned.intents[0].fields["roles"] == ["drums", "bass"], "mock LLM drums+bass", planned.to_dict())
+
+    planned = plan_utterance(
+        "Make the second chorus bigger.",
+        arr_context,
+        arr_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "IncreaseSectionEnergy", "mock LLM bigger", planned.to_dict())
+    commands = compile_plan(planned, arr_context, arr_state)
+    check(commands[0]["type"] == "transform_section", "mock bigger command", commands)
+
+    mix_state = {
+        "tempo": 120.0,
+        "tracks": [
+            {"id": "track_g", "name": "Guitar", "volume": 1.0, "pan": 0.0, "items": []},
+            {"id": "track_b", "name": "Bass", "volume": 1.0, "pan": 0.0, "items": []},
+            {"id": "track_d", "name": "Drums", "volume": 1.0, "pan": 0.0, "items": []},
+            {"id": "track_v", "name": "Vocal", "volume": 1.0, "pan": 0.0, "items": []},
+        ],
+    }
+    mix_context = ConversationContext(last_track_id="track_g")
+
+    plan = match_mvp_utterance("The guitar is too forward. Move it back slightly.")
+    check(plan is not None, "too-forward matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "MoveInstrumentBackward", "backward intent", plan.to_dict())
+    check(plan.intents[0].fields["target"] == "guitar", "backward target", plan.to_dict())
+    check(plan.intents[0].fields["amount"] == 0.35, "slight amount", plan.to_dict())
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["type"] == "apply_mix", "backward command type", commands)
+    check(commands[0]["parameters"]["intent"] == "move_backward", "backward mix intent", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_g", "backward resolved guitar", commands)
+
+    plan = match_mvp_utterance("Push this guitar backward.")
+    check(plan is not None and plan.intents[0].type == "MoveInstrumentBackward", "push backward matcher")
+
+    plan = match_mvp_utterance("The vocal needs more clarity.")
+    check(plan is not None, "clarity matcher")
+    assert plan is not None
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["parameters"]["intent"] == "increase_clarity", "clarity intent", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_v", "clarity vocal", commands)
+
+    plan = match_mvp_utterance("The bass and kick are fighting.")
+    check(plan is not None, "masking matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "ReduceMasking", "masking intent", plan.to_dict())
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["parameters"]["intent"] == "reduce_masking", "masking command", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_b", "masking bass", commands)
+
+    plan = match_mvp_utterance("Make the guitar quieter.")
+    check(plan is not None, "named quieter matcher")
+    assert plan is not None
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["type"] == "set_track_volume", "named quieter still volume", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_g", "named quieter guitar", commands)
+
+    plan = match_mvp_utterance("Pan the guitar left.")
+    check(plan is not None, "pan matcher")
+    assert plan is not None
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["parameters"]["pan"] == -0.45, "pan left", commands)
+
+    plan = match_mvp_utterance("Add reverb to the guitar.")
+    check(plan is not None and plan.intents[0].type == "SetReverb", "reverb matcher")
+    plan = match_mvp_utterance("Compress the vocal.")
+    check(plan is not None and plan.intents[0].type == "CompressTrack", "compress matcher")
+    plan = match_mvp_utterance("Balance the tracks.")
+    check(plan is not None and plan.intents[0].type == "BalanceTracks", "balance matcher")
+    assert plan is not None
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["parameters"]["intent"] == "balance", "balance command", commands)
+    check("trackId" not in commands[0]["parameters"], "balance all tracks", commands)
+
+    planned = plan_utterance(
+        "The guitar is too forward. Move it back slightly.",
+        mix_context,
+        mix_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "MoveInstrumentBackward", "mock LLM mix backward", planned.to_dict())
+
+    try:
+        parse_production_plan('{"intents":[{"type":"SetTempo","bpm":0}]}')
+        fail("bpm 0 must be invalid")
+    except UnsupportedIntent:
+        pass
+
+    print("PASS: Phase 13 Production IR planner / compiler")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

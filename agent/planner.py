@@ -1,0 +1,484 @@
+"""Utterance → Production IR. LLM is optional; Phase 7 phrases also match deterministically."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from agent.context import ConversationContext
+from agent.prompts import SYSTEM_PROMPT, build_user_prompt
+from agent.schemas import ProductionPlan, UnsupportedIntent, parse_production_plan
+from agent.text import normalize_utterance
+
+_TEMPO = re.compile(
+    r"^(?:please\s+)?set(?:\s+the)?\s+tempo\s+to\s+(\d+(?:\.\d+)?)\s*(?:bpm)?$",
+    re.IGNORECASE,
+)
+_PIANO = re.compile(r"^(?:please\s+)?create(?:\s+a|\s+an)?\s+piano\s+track$", re.IGNORECASE)
+_PROGRESSION = re.compile(
+    r"^(?:please\s+)?create(?:\s+an|\s+a)?\s+(\d+(?:\.\d+)?)[\s-]*bars?\s+"
+    r"([a-g](?:#|b)?)\s*(major|minor)?\s+chord\s+progression$",
+    re.IGNORECASE,
+)
+_QUIETER = re.compile(
+    r"^(?:please\s+)?make\s+(?:it|that|this|the\s+track)\s+(?:a\s+(?:bit|little)\s+)?quieter$",
+    re.IGNORECASE,
+)
+_UNDO = re.compile(r"^(?:please\s+)?undo(?:\s+that)?$", re.IGNORECASE)
+_DRUMS = re.compile(
+    r"^(?:please\s+)?(?:make|add|create|generate)(?:\s+a|\s+an)?(?:\s+simple)?\s+"
+    r"drums?(?:\s+accompaniment)?(?:\s+that\s+fit(?:s)?\s+(?:this|it))?$",
+    re.IGNORECASE,
+)
+_DRUMS_AND_BASS = re.compile(
+    r"^(?:please\s+)?(?:give\s+me|make|add|create|generate)(?:\s+a|\s+an)?(?:\s+simple)?\s+"
+    r"drums?(?:\s+and\s+|\s+&\s+|\s*\+\s*)(?:a\s+)?(?:simple\s+)?bass(?:line)?"
+    r"(?:\s+that\s+fit(?:s)?\s+(?:this|it))?(?:\s+for\s+(?:this|it))?$",
+    re.IGNORECASE,
+)
+_BASS = re.compile(
+    r"^(?:please\s+)?(?:make|add|create|generate)(?:\s+a|\s+an)?(?:\s+simple)?\s+"
+    r"bass(?:line)?(?:\s+accompaniment)?"
+    r"(?:\s+that\s+follows?\s+(?:this|it)(?:\s+but\s+stays?\s+out\s+of\s+the\s+way)?)?"
+    r"(?:\s+that\s+fit(?:s)?\s+(?:this|it))?$",
+    re.IGNORECASE,
+)
+_ORDINAL = r"(?P<ordinal>first|second|third|fourth|last|1st|2nd|3rd|4th)"
+_SECTION = r"(?P<section>intro|verse|pre-chorus|prechorus|pre chorus|pre_chorus|chorus|bridge|outro)"
+_BIGGER = re.compile(
+    rf"^(?:please\s+)?make(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}"
+    rf"(?:\s+section)?\s+(?:bigger|larger|louder|more\s+energetic)$",
+    re.IGNORECASE,
+)
+_SMALLER = re.compile(
+    rf"^(?:please\s+)?make(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}"
+    rf"(?:\s+section)?\s+(?:smaller|less\s+energetic|sparser)$",
+    re.IGNORECASE,
+)
+_DUPLICATE = re.compile(
+    rf"^(?:please\s+)?duplicate(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}"
+    rf"(?:\s+section)?(?:\s+with\s+variation)?$",
+    re.IGNORECASE,
+)
+_ADD_LAYER = re.compile(
+    rf"^(?:please\s+)?add(?:\s+a|\s+an)?(?:\s+extra)?\s+layer"
+    rf"(?:\s+(?:in|to|on)\s+the\s+(?:{_ORDINAL}\s+)?{_SECTION}(?:\s+section)?)?$",
+    re.IGNORECASE,
+)
+_REMOVE_LAYER = re.compile(
+    rf"^(?:please\s+)?remove(?:\s+the)?(?:\s+extra)?\s+layer"
+    rf"(?:\s+(?:from|in|on)\s+the\s+(?:{_ORDINAL}\s+)?{_SECTION}(?:\s+section)?)?$",
+    re.IGNORECASE,
+)
+_TRANSITION = re.compile(
+    rf"^(?:please\s+)?add(?:\s+a)?\s+transition\s+(?:in)?to(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}"
+    rf"(?:\s+section)?$",
+    re.IGNORECASE,
+)
+_INSTR = r"(?:guitar|gtr|vocal|vox|voice|bass|kick|snare|drums?|piano|keys|synth|pad)"
+_QUIETER_NAMED = re.compile(
+    rf"^(?:please\s+)?make(?:\s+the)?\s+({_INSTR})\s+(?:a\s+(?:bit|little)\s+)?quieter$",
+    re.IGNORECASE,
+)
+_BACKWARD_PUSH = re.compile(
+    rf"^(?:please\s+)?(?:push|move|put)(?:\s+(?:this|the|that))?\s+({_INSTR})\s+"
+    rf"(?:farther\s+|slightly\s+)?(?:back|backward|backwards)(?:\s+slightly)?$",
+    re.IGNORECASE,
+)
+_BACKWARD_TOO_FORWARD = re.compile(
+    rf"^(?:please\s+)?(?:the\s+)?({_INSTR})\s+is\s+too\s+forward"
+    rf"(?:[.!,]\s*(?:please\s+)?(?:move|push)\s+(?:it\s+)?(?:back|backward|backwards)(?:\s+slightly)?)?$",
+    re.IGNORECASE,
+)
+_FORWARD = re.compile(
+    rf"^(?:please\s+)?(?:push|move|bring)(?:\s+(?:this|the|that))?\s+({_INSTR})\s+forward$",
+    re.IGNORECASE,
+)
+_CLARITY_NEEDS = re.compile(
+    rf"^(?:please\s+)?(?:the\s+)?({_INSTR})\s+needs\s+more\s+clarity$",
+    re.IGNORECASE,
+)
+_CLARITY_GIVE = re.compile(
+    rf"^(?:please\s+)?(?:give|add)(?:\s+the)?\s+({_INSTR})\s+more\s+clarity$",
+    re.IGNORECASE,
+)
+_CLARITY_MAKE = re.compile(
+    rf"^(?:please\s+)?make(?:\s+the)?\s+({_INSTR})\s+(?:clearer|brighter)$",
+    re.IGNORECASE,
+)
+_MASKING = re.compile(
+    rf"^(?:please\s+)?(?:the\s+)?({_INSTR})\s+and(?:\s+the)?\s+({_INSTR})\s+are\s+fighting$",
+    re.IGNORECASE,
+)
+_PAN = re.compile(
+    rf"^(?:please\s+)?pan(?:\s+the)?\s+({_INSTR})\s+(left|right|center|centre)$",
+    re.IGNORECASE,
+)
+_REVERB = re.compile(
+    rf"^(?:please\s+)?(?:add|set|put)(?:\s+some)?\s+reverb\s+(?:to|on)(?:\s+the)?\s+({_INSTR})$",
+    re.IGNORECASE,
+)
+_COMPRESS = re.compile(
+    rf"^(?:please\s+)?compress(?:\s+the)?\s+({_INSTR})$",
+    re.IGNORECASE,
+)
+_EQ = re.compile(
+    rf"^(?:please\s+)?(?:(?:add|apply)\s+(?:an?\s+)?eq(?:\s+to)?|eq)(?:\s+the)?\s+({_INSTR})$",
+    re.IGNORECASE,
+)
+_BALANCE = re.compile(
+    r"^(?:please\s+)?balance(?:\s+the)?\s+tracks$",
+    re.IGNORECASE,
+)
+_SEND = re.compile(
+    rf"^(?:please\s+)?(?:create|add)(?:\s+a)?\s+send\s+from(?:\s+the)?\s+({_INSTR})\s+to(?:\s+the)?\s+({_INSTR})$",
+    re.IGNORECASE,
+)
+
+_ORDINAL_VALUES = {
+    "first": 1,
+    "1st": 1,
+    "second": 2,
+    "2nd": 2,
+    "third": 3,
+    "3rd": 3,
+    "fourth": 4,
+    "4th": 4,
+    "last": -1,
+}
+
+
+def _section_type_token(raw: str) -> str:
+    value = " ".join(raw.strip().lower().replace("-", " ").replace("_", " ").split())
+    if value in {"pre chorus", "prechorus"}:
+        return "pre_chorus"
+    return value.replace(" ", "_")
+
+
+def _arrangement_fields(match: re.Match[str]) -> dict:
+    fields: dict = {}
+    section = match.groupdict().get("section")
+    if section:
+        fields["sectionType"] = _section_type_token(section)
+    ordinal = match.groupdict().get("ordinal")
+    if ordinal:
+        fields["occurrence"] = _ORDINAL_VALUES[ordinal.lower()]
+    return fields
+
+
+def _mix_target_name(raw: str) -> str:
+    value = raw.strip().lower()
+    aliases = {
+        "gtr": "guitar",
+        "vox": "vocal",
+        "voice": "vocal",
+        "drum": "drums",
+        "piano": "keys",
+        "synth": "keys",
+        "pad": "keys",
+    }
+    return aliases.get(value, value)
+
+
+def _mix_amount(text: str) -> float:
+    return 0.35 if "slight" in text else 0.6
+
+
+def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
+    text = normalize_utterance(utterance)
+    if not text:
+        return None
+
+    tempo = _TEMPO.match(text)
+    if tempo:
+        bpm = float(tempo.group(1))
+        return parse_production_plan(
+            {"plan": f"Set the project tempo to {bpm:g} BPM.", "intents": [{"type": "SetTempo", "bpm": bpm}]}
+        )
+
+    if _PIANO.match(text):
+        return parse_production_plan(
+            {"plan": "Create a piano track.", "intents": [{"type": "CreateTrack", "name": "Piano"}]}
+        )
+
+    progression = _PROGRESSION.match(text)
+    if progression:
+        bars = float(progression.group(1))
+        key = progression.group(2)
+        key = key[0].upper() + key[1:]
+        mode = (progression.group(3) or "major").lower()
+        return parse_production_plan(
+            {
+                "plan": f"Create a {bars:g}-bar {key} {mode} I-V-vi-IV progression.",
+                "intents": [
+                    {
+                        "type": "CreateChordProgression",
+                        "key": key,
+                        "mode": mode,
+                        "bars": bars,
+                        "progression": ["I", "V", "vi", "IV"],
+                        "target": "last_track",
+                    }
+                ],
+            }
+        )
+
+    if _QUIETER.match(text):
+        return parse_production_plan(
+            {
+                "plan": "Lower the last track volume.",
+                "intents": [{"type": "MakeQuieter", "target": "last_track", "factor": 0.5}],
+            }
+        )
+
+    quieter_named = _QUIETER_NAMED.match(text)
+    if quieter_named:
+        target = _mix_target_name(quieter_named.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Lower the {target} track volume.",
+                "intents": [{"type": "MakeQuieter", "target": target, "factor": 0.5}],
+            }
+        )
+
+    if _UNDO.match(text):
+        return parse_production_plan({"plan": "Undo the last change.", "intents": [{"type": "Undo"}]})
+
+    if _DRUMS_AND_BASS.match(text):
+        return parse_production_plan(
+            {
+                "plan": "Create drum and bass parts that fit the selected source.",
+                "intents": [{"type": "CreateAccompaniment", "roles": ["drums", "bass"], "target": "last_item"}],
+            }
+        )
+
+    if _BASS.match(text):
+        return parse_production_plan(
+            {
+                "plan": "Create a bass accompaniment that follows the selected source.",
+                "intents": [{"type": "CreateAccompaniment", "roles": ["bass"], "target": "last_item"}],
+            }
+        )
+
+    if _DRUMS.match(text):
+        return parse_production_plan(
+            {
+                "plan": "Create a drum accompaniment that fits the selected source.",
+                "intents": [{"type": "CreateAccompaniment", "roles": ["drums"], "target": "last_item"}],
+            }
+        )
+
+    bigger = _BIGGER.match(text)
+    if bigger:
+        fields = _arrangement_fields(bigger)
+        return parse_production_plan(
+            {
+                "plan": "Increase energy in the targeted section.",
+                "intents": [{"type": "IncreaseSectionEnergy", "amount": 0.6, **fields}],
+            }
+        )
+
+    smaller = _SMALLER.match(text)
+    if smaller:
+        fields = _arrangement_fields(smaller)
+        return parse_production_plan(
+            {
+                "plan": "Decrease energy in the targeted section.",
+                "intents": [{"type": "DecreaseSectionEnergy", "amount": 0.6, **fields}],
+            }
+        )
+
+    duplicate = _DUPLICATE.match(text)
+    if duplicate:
+        fields = _arrangement_fields(duplicate)
+        return parse_production_plan(
+            {
+                "plan": "Duplicate the targeted section with variation.",
+                "intents": [{"type": "DuplicateWithVariation", **fields}],
+            }
+        )
+
+    add_layer = _ADD_LAYER.match(text)
+    if add_layer:
+        fields = _arrangement_fields(add_layer)
+        return parse_production_plan(
+            {
+                "plan": "Add a doubling layer in the targeted section.",
+                "intents": [{"type": "AddLayer", "role": "double", **fields}],
+            }
+        )
+
+    remove_layer = _REMOVE_LAYER.match(text)
+    if remove_layer:
+        fields = _arrangement_fields(remove_layer)
+        return parse_production_plan(
+            {
+                "plan": "Remove the extra layer from the targeted section.",
+                "intents": [{"type": "RemoveLayer", **fields}],
+            }
+        )
+
+    transition = _TRANSITION.match(text)
+    if transition:
+        fields = _arrangement_fields(transition)
+        return parse_production_plan(
+            {
+                "plan": "Add a transition into the targeted section.",
+                "intents": [{"type": "AddTransition", "bars": 1.0, **fields}],
+            }
+        )
+
+    backward = _BACKWARD_PUSH.match(text) or _BACKWARD_TOO_FORWARD.match(text)
+    if backward:
+        target = _mix_target_name(backward.group(1))
+        amount = _mix_amount(text)
+        return parse_production_plan(
+            {
+                "plan": f"Move the {target} backward in the mix.",
+                "intents": [{"type": "MoveInstrumentBackward", "target": target, "amount": amount}],
+            }
+        )
+
+    forward = _FORWARD.match(text)
+    if forward:
+        target = _mix_target_name(forward.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Move the {target} forward in the mix.",
+                "intents": [{"type": "MoveInstrumentForward", "target": target, "amount": 0.6}],
+            }
+        )
+
+    clarity = _CLARITY_NEEDS.match(text) or _CLARITY_GIVE.match(text) or _CLARITY_MAKE.match(text)
+    if clarity:
+        target = _mix_target_name(clarity.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Increase clarity on the {target}.",
+                "intents": [{"type": "IncreaseClarity", "target": target, "amount": 0.6}],
+            }
+        )
+
+    masking = _MASKING.match(text)
+    if masking:
+        left = _mix_target_name(masking.group(1))
+        right = _mix_target_name(masking.group(2))
+        return parse_production_plan(
+            {
+                "plan": f"Reduce masking between {left} and {right}.",
+                "intents": [{"type": "ReduceMasking", "target": left, "other": right, "amount": 0.6}],
+            }
+        )
+
+    pan = _PAN.match(text)
+    if pan:
+        target = _mix_target_name(pan.group(1))
+        side = pan.group(2).lower()
+        pan_value = -0.45 if side == "left" else 0.45 if side == "right" else 0.0
+        return parse_production_plan(
+            {
+                "plan": f"Pan the {target} {side}.",
+                "intents": [{"type": "SetPan", "target": target, "pan": pan_value}],
+            }
+        )
+
+    reverb = _REVERB.match(text)
+    if reverb:
+        target = _mix_target_name(reverb.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Add a reverb send on the {target}.",
+                "intents": [{"type": "SetReverb", "target": target, "amount": 0.6}],
+            }
+        )
+
+    compress = _COMPRESS.match(text)
+    if compress:
+        target = _mix_target_name(compress.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Compress the {target}.",
+                "intents": [{"type": "CompressTrack", "target": target, "amount": 0.6}],
+            }
+        )
+
+    eq = _EQ.match(text)
+    if eq:
+        target = _mix_target_name(eq.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Adjust EQ on the {target}.",
+                "intents": [{"type": "AdjustEQ", "target": target, "band": "presence", "amount": 0.6}],
+            }
+        )
+
+    if _BALANCE.match(text):
+        return parse_production_plan(
+            {
+                "plan": "Balance track levels.",
+                "intents": [{"type": "BalanceTracks", "amount": 0.6}],
+            }
+        )
+
+    send = _SEND.match(text)
+    if send:
+        source = _mix_target_name(send.group(1))
+        dest = _mix_target_name(send.group(2))
+        return parse_production_plan(
+            {
+                "plan": f"Create a send from {source} to {dest}.",
+                "intents": [{"type": "CreateSend", "target": source, "dest": dest, "amount": 0.6}],
+            }
+        )
+
+    return None
+
+
+def project_summary(project_state: dict[str, Any]) -> dict[str, Any]:
+    tracks = []
+    for track in project_state.get("tracks") or []:
+        tracks.append(
+            {
+                "id": track.get("id"),
+                "name": track.get("name"),
+                "volume": track.get("volume"),
+                "itemCount": len(track.get("items") or []),
+            }
+        )
+    sections = []
+    for section in project_state.get("sections") or []:
+        sections.append(
+            {
+                "id": section.get("id"),
+                "name": section.get("name"),
+                "type": section.get("type"),
+                "startBar": section.get("startBar"),
+                "lengthBars": section.get("lengthBars"),
+            }
+        )
+    return {
+        "tempo": project_state.get("tempo"),
+        "timeSignature": project_state.get("timeSignature"),
+        "tracks": tracks,
+        "sections": sections,
+    }
+
+
+def plan_utterance(
+    utterance: str,
+    context: ConversationContext,
+    project_state: dict[str, Any],
+    provider: Any | None = None,
+) -> ProductionPlan:
+    if provider is not None:
+        user = build_user_prompt(utterance, context.snapshot(), project_summary(project_state))
+        raw = provider.complete(SYSTEM_PROMPT, user)
+        return parse_production_plan(raw)
+
+    matched = match_mvp_utterance(utterance)
+    if matched is None:
+        raise UnsupportedIntent(
+            "No planner matched this utterance. Use a supported phrase "
+            "or set RPOS_LLM_API_KEY for the OpenAI-compatible provider."
+        )
+    return matched

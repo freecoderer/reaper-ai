@@ -1,10 +1,69 @@
 #include "state/inspector.h"
 
+#include "reaper/fx.h"
+#include "reaper/items.h"
+#include "reaper/markers.h"
+#include "reaper/midi.h"
 #include "reaper/project.h"
+#include "reaper/sections.h"
+#include "reaper/sends.h"
 #include "extension/api_defs.h"
 #include <reaper_plugin_functions.h>
 
 namespace rpos {
+
+namespace {
+
+nlohmann::json item_json(const ItemInfo& item) {
+  nlohmann::json notes = nlohmann::json::array();
+  if (item.type == "midi") {
+    for (const MidiNoteInfo& note : list_item_notes(item.id)) {
+      notes.push_back({
+          {"id", note.id},
+          {"pitch", note.pitch},
+          {"velocity", note.velocity},
+          {"channel", note.channel},
+          {"startSeconds", note.start_seconds},
+          {"lengthSeconds", note.length_seconds},
+          {"startQn", note.start_qn},
+          {"lengthQn", note.length_qn},
+          {"startPpq", note.start_ppq},
+          {"endPpq", note.end_ppq},
+          {"start", {{"bar", note.start.bar}, {"beat", note.start.beat}, {"tick", note.start.tick}}},
+          {"end", {{"bar", note.end.bar}, {"beat", note.end.beat}, {"tick", note.end.tick}}},
+      });
+    }
+  }
+  return {
+      {"id", item.id},
+      {"name", item.name},
+      {"type", item.type},
+      {"startSeconds", item.start_seconds},
+      {"lengthSeconds", item.length_seconds},
+      {"notes", std::move(notes)},
+  };
+}
+
+nlohmann::json marker_json(const MarkerInfo& marker) {
+  return {
+      {"id", marker.id},
+      {"index", marker.index},
+      {"name", marker.name},
+      {"positionSeconds", marker.position_seconds},
+  };
+}
+
+nlohmann::json region_json(const RegionInfo& region) {
+  return {
+      {"id", region.id},
+      {"index", region.index},
+      {"name", region.name},
+      {"startSeconds", region.start_seconds},
+      {"endSeconds", region.end_seconds},
+  };
+}
+
+}  // namespace
 
 nlohmann::json inspect_project_state() {
   double bpm = 0.0;
@@ -28,17 +87,67 @@ nlohmann::json inspect_project_state() {
 
   nlohmann::json tracks = nlohmann::json::array();
   for (const TrackInfo& track : list_tracks()) {
+    nlohmann::json items = nlohmann::json::array();
+    for (const ItemInfo& item : list_track_items(track.id)) {
+      items.push_back(item_json(item));
+    }
+    nlohmann::json fx = nlohmann::json::array();
+    for (const FxInfo& item : list_track_fx_by_id(track.id)) {
+      fx.push_back({{"index", item.index}, {"name", item.name}, {"enabled", item.enabled}});
+    }
+    nlohmann::json sends = nlohmann::json::array();
+    for (const SendInfo& send : list_track_sends_by_id(track.id)) {
+      sends.push_back({
+          {"index", send.index},
+          {"destTrackId", send.dest_track_id},
+          {"destName", send.dest_name},
+          {"volume", send.volume},
+          {"pan", send.pan},
+          {"mute", send.mute},
+      });
+    }
     tracks.push_back({
         {"id", track.id},
         {"index", track.index},
         {"name", track.name},
+        {"volume", track.volume},
+        {"pan", track.pan},
+        {"mute", track.mute},
+        {"solo", track.solo},
+        {"items", std::move(items)},
+        {"fx", std::move(fx)},
+        {"sends", std::move(sends)},
     });
   }
 
+  nlohmann::json markers = nlohmann::json::array();
+  for (const MarkerInfo& marker : list_markers()) {
+    markers.push_back(marker_json(marker));
+  }
+
+  nlohmann::json regions = nlohmann::json::array();
+  for (const RegionInfo& region : list_regions()) {
+    regions.push_back(region_json(region));
+  }
+
+  nlohmann::json sections = nlohmann::json::array();
+  for (const SectionInfo& section : list_sections()) {
+    sections.push_back(section_inspector_json(section));
+  }
+
+  const TransportInfo transport = inspect_transport();
   return {
       {"tempo", bpm},
       {"timeSignature", {{"numerator", numerator}, {"denominator", denominator}}},
+      {"lengthSeconds", project_length_seconds()},
+      {"transport",
+       {{"playing", transport.playing},
+        {"paused", transport.paused},
+        {"recording", transport.recording}}},
       {"tracks", std::move(tracks)},
+      {"markers", std::move(markers)},
+      {"regions", std::move(regions)},
+      {"sections", std::move(sections)},
   };
 }
 

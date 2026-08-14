@@ -11,20 +11,21 @@ The user should be able to create, edit, arrange, mix, master, design sounds, co
 The core experience should eventually look like this:
 
 ```text
-User records guitar in REAPER
+User records or imports a source part in REAPER
+(guitar, vocal, piano, loop, humming, … — whatever is selected)
 
-"Make drums that fit this guitar."
+"Make drums that fit this."
 
-→ Analyze the selected guitar audio
+→ Analyze the selected audio / MIDI
 → Detect tempo / beat / groove / dynamics / phrase structure
 → Generate a drum arrangement
 → Create MIDI or audio in REAPER
 
-"Add a bassline that follows the guitar but leaves space."
+"Add a bassline and simple keys that follow this but leave space."
 
 → Analyze harmony + rhythm
-→ Generate bass
-→ Insert it into the project
+→ Generate the requested roles
+→ Insert them into the project
 
 "Make the chorus bigger."
 
@@ -154,16 +155,16 @@ Audio analysis is not an optional future extra.
 
 The system should eventually understand user-recorded material well enough to support workflows such as:
 
-- guitar → drums
-- guitar → bass
-- guitar → full arrangement
-- vocal → harmony
-- humming → melody + chords
+- selected audio / MIDI → N matching instrument parts (drums, bass, keys, complementary layer, …)
+- selected audio / MIDI → full arrangement sketch
+- vocal / humming → melody + chords + harmony parts
 - reference audio → arrangement / mix characteristics
 - existing mix → mix diagnosis
 - existing FX chain → effect / space / timbre diagnosis
-- recorded guitar → custom distortion / saturation design
+- recorded source tone → custom distortion / saturation design
 - rendered master → mastering verification
+
+The source is whatever the user selected. Guitar is a common example, not a product constraint.
 
 ## 1.5 Musical intent must remain higher-level than DAW operations
 
@@ -490,92 +491,128 @@ Do not attempt to catalog every plugin in the world. The registry is the set of 
 
 ---
 
-# 4. Audio / MIR Understanding Engine
+# 4. Source Analysis Engine
 
-This subsystem analyzes audio or rendered project material and converts it into structured musical context.
+This subsystem converts a selected source into structured musical context.
 
-It may initially be implemented outside C++ if Python provides faster access to MIR / ML tooling.
+There are two input paths. They must fill the **same** result schema. Downstream planners must not care whether the source was audio or MIDI.
+
+```text
+Selected Item / Track
+     │
+     ├── MIDI take
+     │      → read note / CC events (no render, no pitch tracking)
+     │      → onsets, velocity contour, IOI / density, pitch classes
+     │      → beat grid from the REAPER tempo map (high confidence)
+     │
+     └── Audio take
+            → access / render
+            → MIR: tempo, beat, onset, dynamics, later pitch / harmony
+```
+
+Prefer the MIDI path when the selection is MIDI. Do not bounce MIDI to audio in order to "analyze" it. Audio MIR is for recorded or imported audio, and for cases where the useful signal is not in the MIDI events (tone, space, mix).
+
+It may initially be implemented outside C++ if Python provides faster access to MIR / ML tooling. MIDI event analysis can live next to the existing C++ MIDI inspector.
 
 Potential analysis modules:
 
 ```text
-TempoDetector
-BeatTracker
+TempoDetector          (audio; MIDI uses project tempo map)
+BeatTracker            (audio; MIDI uses TimeMap + note grid)
 DownbeatTracker
-OnsetDetector
-PitchTracker
+OnsetDetector          (audio) / note-start onsets (MIDI)
+PitchTracker           (audio) / note pitches (MIDI)
 KeyDetector
 ChordDetector
-LoudnessAnalyzer
-DynamicsAnalyzer
-SpectralAnalyzer
+LoudnessAnalyzer       (audio)
+DynamicsAnalyzer       (audio envelope / MIDI velocity)
+SpectralAnalyzer       (audio only)
 GrooveAnalyzer
-TimbreAnalyzer
+TimbreAnalyzer         (audio only)
 PhraseDetector
 SectionDetector
-StereoAnalyzer
-PhaseAnalyzer
-EmbeddingExtractor
+StereoAnalyzer         (audio only)
+PhaseAnalyzer          (audio only)
+EmbeddingExtractor     (audio)
 ```
 
 Canonical result concept:
 
 ```text
-AudioAnalysisResult
+SourceAnalysisResult
 
+- sourceKind          audio | midi
 - estimated BPM
 - meter
 - beats
 - downbeats
 - onsets
-- pitch / notes
+- pitch / notes       (MIDI: exact events; audio: estimated, with confidence)
 - key
 - chord events
 - phrase boundaries
 - section boundaries
 - dynamics
-- spectral profile
+- spectral profile    (audio only; omit or null for MIDI)
 - groove profile
-- stereo profile
+- stereo profile      (audio only)
 - confidence values
 ```
 
 All analysis results should include confidence where appropriate.
 
-Do not silently present uncertain analysis as fact.
+Do not silently present uncertain analysis as fact. MIDI note times and pitches should be marked high-confidence. Audio pitch / BPM estimates must not.
 
 ---
 
 # 5. Reference-Aware Generation
 
-A major long-term capability is generating new material from existing recorded material.
+A major long-term capability is generating new material from existing recorded or MIDI material.
 
-## 5.1 Guitar → Drums
+The source is the user's selection, not a hard-coded instrument. A guitar take, a vocal, a piano loop, a hummed melody, or a reference mix are all valid inputs.
 
-User:
+The product shape is:
 
 ```text
-"Make drums that fit this guitar."
+Selected Source
+→ Musical / rhythmic / harmonic analysis
+→ Requested roles (1..N)
+→ Role planners
+→ MIDI / audio parts in REAPER
 ```
+
+Examples of the same pipeline:
+
+```text
+"Make drums that fit this."
+"Add a simple bass that follows this but stays out of the way."
+"Give me drums and bass for this loop."
+"Add pads and a counter melody under this vocal."
+```
+
+Do not implement a separate guitar-drums engine and a separate guitar-bass engine. One accompaniment planner chooses roles; each role has a generator that reads the same reference analysis.
+
+## 5.1 Source → Groove-Fit Parts
+
+First roles to ship are groove-led (drums / percussion), because they can start from tempo, onsets, accents, and dynamics without requiring reliable pitch.
 
 Pipeline:
 
 ```text
-Selected Guitar Item
-→ Audio Access / Render
-→ Tempo / Beat Analysis
-→ Onset Analysis
-→ Groove Analysis
-→ Phrase / Dynamics Analysis
-→ Drum Accompaniment Planner
-→ Drum Pattern
+Selected Item / Track
+→ Classify source (MIDI events vs audio)
+→ MIDI: notes → onsets / velocity / grid
+   Audio: render → tempo / beat / onset / dynamics
+→ Groove / phrase profile
+→ Accompaniment Planner { roles }
+→ Role Pattern(s)
 → MIDI
 → REAPER
 ```
 
-The generated drums should be able to react to:
+Generated groove parts should be able to react to:
 
-- guitar attack pattern
+- attack / onset pattern of the source
 - rhythmic density
 - accents
 - phrase endings
@@ -583,9 +620,9 @@ The generated drums should be able to react to:
 - section energy
 - swing / timing feel
 
-## 5.2 Guitar → Bass
+## 5.2 Source → Pitch-Aware Parts
 
-Analyze:
+Later roles (bass, keys, harmony, complementary melody) also consume:
 
 - pitch / chords
 - harmonic rhythm
@@ -593,11 +630,11 @@ Analyze:
 - accents
 - phrase boundaries
 
-Generate bass that can:
+A bass (or other harmonic part) should be able to:
 
-- follow roots
-- lock with guitar
-- lock with kick
+- follow roots or implied harmony
+- lock with the source groove
+- lock with kick when drums exist
 - create counter-rhythm
 - leave space
 - vary by section
@@ -617,12 +654,15 @@ Recorded Vocal / Hum
 → MIDI / Instrument Tracks
 ```
 
+This is the same reference-aware path with a vocal-like source and harmony-oriented roles.
+
 ## 5.4 Existing Arrangement → New Parts
 
 Example:
 
 ```text
-"Add a second guitar that complements the current one."
+"Add a complementary guitar that sits with the current one."
+"Add a second layer that only plays in the chorus."
 ```
 
 The system should inspect both project state and musical content before generating.
@@ -758,12 +798,15 @@ RemoveLayer
 ## Accompaniment
 
 ```text
+CreateAccompaniment
 CreateDrumAccompaniment
 CreateBassAccompaniment
 CreateHarmonyAccompaniment
 CreateCounterMelody
 FollowReferenceGroove
 ```
+
+`CreateAccompaniment` takes a reference (selected items / tracks) and a list of roles to realize, for example `{ roles: [drums, bass] }`. Role-specific operations remain valid specializations of the same planner.
 
 ## Mixing
 
@@ -2175,7 +2218,7 @@ External Request
 → Verified Response
 ```
 
-## Audio Analysis Tests
+## Audio / MIDI Analysis Tests
 
 Use known fixtures with expected:
 
@@ -2184,9 +2227,12 @@ Use known fixtures with expected:
 - onsets
 - pitch
 - chord / key
-- loudness
+- loudness (audio)
+- velocity contour (MIDI)
 
 Track confidence and tolerance, not just exact equality.
+
+MIDI fixtures should assert exact note-derived onsets and pitches (high confidence), not MIR tolerance.
 
 ---
 
@@ -2393,70 +2439,124 @@ The LLM outputs structured production / command requests, not raw code.
 
 ---
 
-## Phase 8 — Audio Analysis MVP
+## Phase 8 — Source Analysis MVP (Audio + MIDI)
 
 Do not attempt every MIR task at once.
 
-Start with:
+The source is the currently selected item or track. It may be audio or MIDI. Guitar, vocal, piano, a loop, or a MIDI clip are all valid.
+
+Both paths must return the same `SourceAnalysisResult` fields for the MVP:
+
+```text
+tempo / BPM
+beat grid
+onsets
+basic dynamics
+```
+
+### Audio path
 
 ```text
 audio access / render
-tempo
-beat
-onset
-basic dynamics
+→ tempo
+→ beat
+→ onset
+→ dynamics (envelope / loudness contour)
 ```
+
+BPM and beats are estimates. Include confidence.
+
+### MIDI path
+
+Do not render the MIDI item to audio.
+
+```text
+read MIDI notes (existing inspector)
+→ onsets = note start times
+→ dynamics = velocity contour
+→ beat grid / BPM from the REAPER tempo map at that item
+→ optional: note density / IOI as groove hints
+```
+
+Note times, pitches, and velocities are high-confidence facts. Project tempo is the beat grid unless analysis later opts into "implied tempo from unquantized MIDI."
+
+Pitch / chord / key from MIDI notes can be attached when cheap, but Phase 8 acceptance does not require a harmony engine. That is Phase 10.
 
 Acceptance:
 
 ```text
-Select recorded guitar
+Select a recorded or imported audio item
 → analyze
 → return BPM / beat grid / onset pattern / dynamics
+
+Select a MIDI item with a known rhythm
+→ analyze
+→ onsets match note starts
+→ dynamics follow velocities
+→ BPM / beats match the project tempo map
+→ sourceKind = midi
 ```
+
+Do not assume the source is a guitar. Do not bounce MIDI to audio for this milestone.
 
 ---
 
-## Phase 9 — Guitar → Drums Vertical Slice
+## Phase 9 — Source-Fit Accompaniment MVP
 
-This is a major product milestone.
+This is a major product milestone. Generate parts that fit a selected source, not a guitar-specific drum engine.
 
-User:
+User (any selected audio or MIDI):
 
 ```text
-"Make drums that fit this guitar."
+"Make drums that fit this."
 ```
 
 Pipeline:
 
 ```text
-Selected Guitar
+Selected Item / Track
 → Analyze
 → Build Reference Groove Profile
-→ Generate Drum Pattern
+→ CreateAccompaniment { roles: [drums] }
 → Create Drum Track
 → Insert MIDI
 → Verify
 ```
 
-The initial drum generator may be deterministic / rule-based.
+The first shipped role may be drums, because it can be deterministic / rule-based from groove analysis alone.
+
+The command and planner must still be role-based (`CreateAccompaniment` + role list), so later roles do not require a new architecture.
 
 Do not require a generative music model for the first implementation.
 
 ---
 
-## Phase 10 — Guitar → Bass
+## Phase 10 — Multi-Role / Pitch-Aware Parts
+
+Expand the same planner to N requested roles, including pitch-aware ones.
 
 Add:
 
 - pitch / harmony analysis
 - chord approximation
-- bass generation
+- additional role generators (bass first, then keys / harmony as needed)
 
 User:
 
 ```text
-"Add a bassline that follows this guitar but stays simple."
+"Add a simple bass that follows this but stays out of the way."
+"Give me drums and bass for this."
+```
+
+Acceptance:
+
+```text
+Selected source audio or MIDI
+→ analyze groove + implied harmony
+→ CreateAccompaniment { roles: [drums, bass] } or { roles: [bass] }
+→ insert playable MIDI parts
+→ parts align to the analyzed timeline
+→ one logical undo removes the generated parts
 ```
 
 ---
@@ -2747,13 +2847,15 @@ It should support a conversation like:
 Then the first audio-aware MVP should extend it with:
 
 ```text
-[Record guitar]
+[Record, import, or select a source part — audio or MIDI]
 
-"Make drums that fit this guitar."
+"Make drums that fit this."
 
-"Make the kick follow the guitar accents more."
+"Make the kick follow the accents more."
 
 "Add a simple bassline."
+
+"Give me drums and bass for this."
 
 "Make the last four bars build into a chorus."
 ```
@@ -2825,18 +2927,21 @@ No manual REAPER edit should be needed during this test.
 
 ---
 
-# 32. First Audio-Aware Acceptance Test
+# 32. First Source-Analysis Acceptance Test
 
-After the basic control engine is stable:
+After the basic control engine is stable.
+
+Audio variant:
 
 ```text
-1. User records or imports a short guitar clip.
+1. User records or imports a short audio clip (any instrument / loop).
 
-2. User selects the guitar item.
+2. User selects that item.
 
 3. Client requests analysis.
 
 4. System returns:
+   - sourceKind: audio
    - estimated BPM
    - beat positions
    - onset positions
@@ -2844,6 +2949,7 @@ After the basic control engine is stable:
 
 5. Client sends:
    "Generate a simple drum accompaniment."
+   (or CreateAccompaniment { roles: [drums] })
 
 6. System creates a drum track and MIDI item.
 
@@ -2852,10 +2958,30 @@ After the basic control engine is stable:
 8. User says:
    "Make it sparser."
 
-9. Only the generated drum transaction is transformed.
+9. Only the generated accompaniment transaction is transformed.
 
-10. Undo restores the previous drum version.
+10. Undo restores the previous generated version.
 ```
+
+MIDI variant (same analysis schema, no audio render):
+
+```text
+1. Project contains a MIDI item with a known rhythm (for example a 4-bar chord stab pattern).
+
+2. User selects that MIDI item.
+
+3. Client requests analysis.
+
+4. System returns:
+   - sourceKind: midi
+   - BPM / beats from the project tempo map
+   - onsets equal to note start times
+   - dynamics from note velocities
+
+5. Same accompaniment + undo steps as the audio variant.
+```
+
+A later multi-role variant of this test requests `{ roles: [drums, bass] }` from the same source.
 
 ---
 
@@ -3056,11 +3182,11 @@ Basic Composition
 ↓
 Natural Language
 ↓
-Audio Analysis MVP
+Source Analysis MVP (audio + MIDI)
 ↓
-Guitar → Drums
+Source-Fit Accompaniment (first role)
 ↓
-Guitar → Bass
+Multi-Role / Pitch-Aware Parts
 ↓
 Arrangement
 ↓
@@ -3161,13 +3287,15 @@ Those are part of the architecture and roadmap, but not the first coding task.
 The ideal final experience is:
 
 ```text
-[User records guitar]
+[User records or imports a source part]
 
 "Put drums under this."
 
 "Make them looser."
 
 "Add bass."
+
+"Give me drums, bass, and simple keys."
 
 "Give me a dreamy verse."
 

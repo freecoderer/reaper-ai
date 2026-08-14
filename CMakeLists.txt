@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(reaper_production_os VERSION 0.1.0 LANGUAGES CXX)
+project(reaper_production_os VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,6 +35,21 @@ endif()
 add_library(reaper_os_protocol STATIC
   src/protocol/json_codec.cpp
   src/commands/validator.cpp
+  src/commands/types.cpp
+  src/commands/refs.cpp
+  src/commands/section_type.cpp
+  src/timeline/convert.cpp
+  src/music/pitch.cpp
+  src/music/scale.cpp
+  src/music/chord.cpp
+  src/music/rhythm.cpp
+  src/music/progression.cpp
+  src/analysis/midi.cpp
+  src/analysis/audio.cpp
+  src/analysis/harmony.cpp
+  src/production/accompaniment.cpp
+  src/production/arrangement.cpp
+  src/production/mixing.cpp
 )
 target_include_directories(reaper_os_protocol PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(reaper_os_protocol PUBLIC nlohmann_json::nlohmann_json)
@@ -50,7 +65,18 @@ add_library(reaper_production_os SHARED
   src/reaper/project.cpp
   src/reaper/ids.cpp
   src/reaper/undo.cpp
+  src/reaper/markers.cpp
+  src/reaper/items.cpp
+  src/reaper/midi.cpp
+  src/reaper/audio.cpp
+  src/reaper/fx.cpp
+  src/reaper/sends.cpp
+  src/reaper/sections.cpp
+  src/timeline/reaper_map.cpp
   src/state/inspector.cpp
+  src/state/analyze.cpp
+  src/transactions/history.cpp
+  src/utility/uuid.cpp
 )
 
 set_target_properties(reaper_production_os PROPERTIES
@@ -107,3 +133,48 @@ if(MSVC)
   target_compile_options(protocol_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME protocol_tests COMMAND protocol_tests)
+
+add_executable(music_tests tests/unit/test_music.cpp)
+target_link_libraries(music_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET music_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(music_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME music_tests COMMAND music_tests)
+
+add_executable(analysis_tests tests/unit/test_analysis.cpp)
+target_link_libraries(analysis_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET analysis_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(analysis_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME analysis_tests COMMAND analysis_tests)
+
+add_executable(accompaniment_tests tests/unit/test_accompaniment.cpp)
+target_link_libraries(accompaniment_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET accompaniment_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(accompaniment_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME accompaniment_tests COMMAND accompaniment_tests)
+
+add_executable(arrangement_tests tests/unit/test_arrangement.cpp)
+target_link_libraries(arrangement_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET arrangement_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(arrangement_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME arrangement_tests COMMAND arrangement_tests)
+
+add_executable(mixing_tests tests/unit/test_mixing.cpp)
+target_link_libraries(mixing_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET mixing_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(mixing_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME mixing_tests COMMAND mixing_tests)
