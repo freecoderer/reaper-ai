@@ -1,12 +1,21 @@
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include "ipc/server.h"
 
@@ -18,23 +27,35 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <thread>
 
 namespace rpos {
 namespace {
 
+#ifdef _WIN32
+using socket_t = SOCKET;
+#else
+using socket_t = int;
+constexpr socket_t INVALID_SOCKET = -1;
+constexpr int SOCKET_ERROR = -1;
+inline int closesocket(socket_t sock) { return close(sock); }
+#endif
+
 std::atomic<bool> g_stop{false};
 std::thread g_accept_thread;
-SOCKET g_listen = INVALID_SOCKET;
+socket_t g_listen = INVALID_SOCKET;
+#ifdef _WIN32
 bool g_wsa_started = false;
+#endif
 
-bool send_all(SOCKET sock, const std::string& data) {
+bool send_all(socket_t sock, const std::string& data) {
   std::size_t offset = 0;
   while (offset < data.size()) {
     const int chunk = static_cast<int>(
         (std::min)(data.size() - offset, static_cast<std::size_t>(64 * 1024)));
-    const int sent = send(sock, data.data() + offset, chunk, 0);
+    const int sent = static_cast<int>(send(sock, data.data() + offset, chunk, 0));
     if (sent <= 0) {
       return false;
     }
@@ -43,7 +64,7 @@ bool send_all(SOCKET sock, const std::string& data) {
   return true;
 }
 
-bool recv_line(SOCKET sock, std::string& leftover, std::string& line) {
+bool recv_line(socket_t sock, std::string& leftover, std::string& line) {
   while (true) {
     const auto pos = leftover.find('\n');
     if (pos != std::string::npos) {
@@ -55,7 +76,7 @@ bool recv_line(SOCKET sock, std::string& leftover, std::string& line) {
       return false;
     }
     char buf[4096];
-    const int n = recv(sock, buf, sizeof(buf), 0);
+    const int n = static_cast<int>(recv(sock, buf, sizeof(buf), 0));
     if (n <= 0) {
       return false;
     }
@@ -66,8 +87,8 @@ bool recv_line(SOCKET sock, std::string& leftover, std::string& line) {
   }
 }
 
-void handle_client(SOCKET client) {
-  BOOL nodelay = TRUE;
+void handle_client(socket_t client) {
+  int nodelay = 1;
   setsockopt(client, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
 
   std::string leftover;
@@ -116,19 +137,34 @@ void accept_loop() {
     timeval tv;
     tv.tv_sec = 0;
     tv.tv_usec = 200000;
-    const int ready = select(0, &fds, nullptr, nullptr, &tv);
+#ifdef _WIN32
+    const int nfds = 0;
+#else
+    const int nfds = static_cast<int>(g_listen) + 1;
+#endif
+    const int ready = select(nfds, &fds, nullptr, nullptr, &tv);
     if (ready == SOCKET_ERROR) {
+#ifndef _WIN32
+      if (errno == EINTR) {
+        continue;
+      }
+#endif
       break;
     }
     if (ready == 0 || !FD_ISSET(g_listen, &fds)) {
       continue;
     }
 
-    const SOCKET client = accept(g_listen, nullptr, nullptr);
+    const socket_t client = accept(g_listen, nullptr, nullptr);
     if (client == INVALID_SOCKET) {
       if (g_stop.load()) {
         break;
       }
+#ifndef _WIN32
+      if (errno == EINTR) {
+        continue;
+      }
+#endif
       continue;
     }
     handle_client(client);
@@ -138,12 +174,14 @@ void accept_loop() {
 }  // namespace
 
 bool start_ipc_server(unsigned port) {
+#ifdef _WIN32
   WSADATA wsa;
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
     log_info("WSAStartup failed");
     return false;
   }
   g_wsa_started = true;
+#endif
 
   g_listen = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (g_listen == INVALID_SOCKET) {
@@ -151,12 +189,12 @@ bool start_ipc_server(unsigned port) {
     return false;
   }
 
-  BOOL reuse = TRUE;
+  int reuse = 1;
   setsockopt(g_listen, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
 
   sockaddr_in addr{};
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(static_cast<u_short>(port));
+  addr.sin_port = htons(static_cast<std::uint16_t>(port));
   if (inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1) {
     log_info("inet_pton failed");
     closesocket(g_listen);
@@ -192,10 +230,12 @@ void stop_ipc_server() {
   if (g_accept_thread.joinable()) {
     g_accept_thread.join();
   }
+#ifdef _WIN32
   if (g_wsa_started) {
     WSACleanup();
     g_wsa_started = false;
   }
+#endif
 }
 
 }  // namespace rpos

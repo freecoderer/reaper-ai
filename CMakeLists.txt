@@ -5,6 +5,9 @@ project(reaper_production_os VERSION 0.12.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+find_package(Threads REQUIRED)
 
 include(FetchContent)
 
@@ -26,6 +29,22 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(nlohmann_json reaper_sdk)
+
+if(NOT WIN32)
+  FetchContent_Declare(
+    wdl
+    GIT_REPOSITORY https://github.com/justinfrankel/WDL.git
+    GIT_TAG main
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_GetProperties(wdl)
+  if(NOT wdl_POPULATED)
+    FetchContent_MakeAvailable(wdl)
+  endif()
+  if(NOT EXISTS "${reaper_sdk_SOURCE_DIR}/WDL/swell/swell.h")
+    file(COPY "${wdl_SOURCE_DIR}/WDL" DESTINATION "${reaper_sdk_SOURCE_DIR}")
+  endif()
+endif()
 
 set(REAPER_SDK_INCLUDE_DIR "${reaper_sdk_SOURCE_DIR}/sdk")
 if(NOT EXISTS "${REAPER_SDK_INCLUDE_DIR}/reaper_plugin.h")
@@ -90,11 +109,29 @@ target_include_directories(reaper_production_os
     "${REAPER_SDK_INCLUDE_DIR}"
 )
 
+if(NOT WIN32)
+  target_sources(reaper_production_os PRIVATE
+    "${reaper_sdk_SOURCE_DIR}/WDL/swell/swell-modstub-generic.cpp"
+  )
+  target_include_directories(reaper_production_os PRIVATE
+    "${reaper_sdk_SOURCE_DIR}/WDL"
+    "${reaper_sdk_SOURCE_DIR}/WDL/swell"
+  )
+  target_compile_definitions(reaper_production_os PRIVATE SWELL_PROVIDED_BY_APP)
+  set_source_files_properties(
+    "${reaper_sdk_SOURCE_DIR}/WDL/swell/swell-modstub-generic.cpp"
+    PROPERTIES COMPILE_FLAGS "-w"
+  )
+endif()
+
 target_link_libraries(reaper_production_os
   PRIVATE
     reaper_os_protocol
-    ws2_32
+    Threads::Threads
 )
+if(WIN32)
+  target_link_libraries(reaper_production_os PRIVATE ws2_32)
+endif()
 
 target_compile_definitions(reaper_production_os
   PRIVATE
@@ -109,9 +146,21 @@ if(MSVC)
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_options(reaper_production_os PRIVATE /W3 /EHsc /utf-8)
   target_compile_options(reaper_os_protocol PRIVATE /W3 /EHsc /utf-8)
+elseif(UNIX)
+  target_compile_options(reaper_production_os PRIVATE -Wall -Wextra)
+  target_compile_options(reaper_os_protocol PRIVATE -Wall -Wextra)
 endif()
 
-set(REAPER_USERPLUGINS "$ENV{APPDATA}/REAPER/UserPlugins")
+if(DEFINED ENV{REAPER_RESOURCE_PATH} AND NOT "$ENV{REAPER_RESOURCE_PATH}" STREQUAL "")
+  set(REAPER_USERPLUGINS "$ENV{REAPER_RESOURCE_PATH}/UserPlugins")
+  file(MAKE_DIRECTORY "${REAPER_USERPLUGINS}")
+elseif(WIN32)
+  set(REAPER_USERPLUGINS "$ENV{APPDATA}/REAPER/UserPlugins")
+elseif(DEFINED ENV{XDG_CONFIG_HOME} AND NOT "$ENV{XDG_CONFIG_HOME}" STREQUAL "")
+  set(REAPER_USERPLUGINS "$ENV{XDG_CONFIG_HOME}/REAPER/UserPlugins")
+else()
+  set(REAPER_USERPLUGINS "$ENV{HOME}/.config/REAPER/UserPlugins")
+endif()
 if(EXISTS "${REAPER_USERPLUGINS}")
   add_custom_command(
     TARGET reaper_production_os
@@ -119,7 +168,7 @@ if(EXISTS "${REAPER_USERPLUGINS}")
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:reaper_production_os>"
       "${REAPER_USERPLUGINS}/$<TARGET_FILE_NAME:reaper_production_os>"
-    COMMENT "Installing reaper_production_os.dll to REAPER UserPlugins"
+    COMMENT "Installing reaper_production_os to REAPER UserPlugins"
   )
 endif()
 

@@ -27,16 +27,31 @@ Chat UI (localhost:19848)
 
 ## 요구 사항
 
-- Windows x64
+공통:
+
 - CMake 3.24+
-- Visual Studio Build Tools (MSVC)
-- REAPER x64
+- C++17 컴파일러 (Windows: MSVC / Linux: GCC 또는 Clang)
+- REAPER x64 (Windows 또는 Linux 빌드, portable 가능)
 - Python 3 (CLI / agent HTTP / 수락 테스트)
 - Node.js (선택, `frontend/app` Vite 개발 서버)
 
+Windows 추가: Visual Studio Build Tools (MSVC).
+
+Linux 추가: `build-essential`, `cmake`, 헤드리스 e2e면 `xvfb`. 모니터 없는 서버는 `xvfb-run`으로 REAPER를 띄운다.
+
+같은 Git, 같은 Command IR, 같은 `tests/e2e/*.py`이다. OS마다 달라지는 산출물은 플러그인 파일뿐이다 (`reaper_production_os.dll` / `reaper_production_os.so`).
+
 ## 빌드 / 설치
 
-REAPER가 실행 중이면 DLL이 잠겨 복사가 실패할 수 있다. 먼저 REAPER를 종료한다.
+REAPER가 실행 중이면 플러그인이 잠겨 복사가 실패할 수 있다. 먼저 REAPER를 종료한다.
+
+portable REAPER를 쓰면 빌드 전에 리소스 폴더를 지정한다. 지정하지 않으면 기본 사용자 플러그인 디렉터리로 복사한다.
+
+```text
+REAPER_RESOURCE_PATH=<portable REAPER 폴더>
+```
+
+### Windows
 
 이 환경은 Visual Studio 2026 Build Tools를 쓰므로 NMake로 빌드한다.
 
@@ -46,7 +61,36 @@ $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools\VC\Aux
 cmd /c "`"$vcvars`" && cmake -S . -B build -G `"NMake Makefiles`" -DCMAKE_BUILD_TYPE=Release && cmake --build build"
 ```
 
-성공하면 `reaper_production_os.dll`이 `%APPDATA%\REAPER\UserPlugins`로 복사된다.
+성공하면 `reaper_production_os.dll`이 `%APPDATA%\REAPER\UserPlugins` 또는 `$env:REAPER_RESOURCE_PATH\UserPlugins`로 복사된다.
+
+### Linux
+
+서버에서 pull 한 뒤:
+
+```bash
+git clone <repo> reaper-ai && cd reaper-ai
+chmod +x scripts/linux/*.sh
+./scripts/linux/bootstrap.sh --install-deps   # Ubuntu/Debian, 최초 1회
+./scripts/linux/bootstrap.sh --e2e            # REAPER 설치·빌드·단위 테스트·기동·e2e
+```
+
+`--install-deps` 없이 `./scripts/linux/bootstrap.sh`만 해도 플러그인 빌드와 단위 테스트는 돈다. portable REAPER는 `tools/reaper/`에 받고 git에 넣지 않는다. 라이선스는 `REAPER_LICENSE_FILE=/path/to/reaper-license.rk`를 지정하거나 그 폴더에 `reaper-license.rk`를 복사한다.
+
+수동 빌드:
+
+```bash
+export REAPER_RESOURCE_PATH="$PWD/tools/reaper"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+성공하면 `reaper_production_os.so`가 `$REAPER_RESOURCE_PATH/UserPlugins` 또는 `~/.config/REAPER/UserPlugins`로 복사된다.
+
+헤드리스에서 REAPER만 다시 띄우기:
+
+```bash
+./scripts/linux/run-reaper.sh
+```
 
 ## 프로토콜 단위 테스트 (REAPER 불필요)
 
@@ -56,13 +100,25 @@ python tests/unit/test_agent.py
 python tests/unit/test_frontend_api.py
 ```
 
+Linux:
+
+```bash
+ctest --test-dir build --output-on-failure
+python3 tests/unit/test_agent.py
+python3 tests/unit/test_frontend_api.py
+```
+
 ## REAPER에서 확장 로드 확인
 
 1. REAPER를 시작한다.
 2. 콘솔에 `reaper_production_os: loaded`가 보여야 한다.
-3. `%APPDATA%\REAPER\reaper_production_os.log`에 `loaded` / `IPC listening` 기록이 있어야 한다.
+3. 리소스 폴더의 `reaper_production_os.log`에 `loaded` / `IPC listening` 기록이 있어야 한다.
+   Windows 기본: `%APPDATA%\REAPER\reaper_production_os.log`
+   Linux 기본: `~/.config/REAPER/reaper_production_os.log`
 
 ## 수락 테스트
+
+e2e는 OS를 가리지 않는다. 확장 로드된 REAPER가 `127.0.0.1:19847`에서 응답하면 같은 파일을 돌린다. 리눅스 서버 개발의 본선 게이트는 리눅스 REAPER + 이 테스트다. Windows REAPER 배포를 유지할 때만 같은 테스트를 Windows에서 한 번 더 돌린다.
 
 REAPER가 프로젝트를 연 상태에서:
 
@@ -81,6 +137,8 @@ python tests/e2e/test_arrangement.py
 python tests/e2e/test_frontend.py
 python tests/e2e/test_mixing.py
 ```
+
+Linux에서는 `python3`로 같은 명령을 실행한다.
 
 자연어 (확장 로드된 REAPER):
 
@@ -170,3 +228,17 @@ API 키 없이 `--mock`은 수락 문구에 대한 canned Production IR JSON을 
 53. `"The guitar is too forward. Move it back slightly."` → `MoveInstrumentBackward` → `apply_mix`
 
 프로토콜 스키마는 [docs/protocol.md](docs/protocol.md)에 있다.
+
+## Linux 서버에서 Cursor로 이어가기
+
+Cursor 데스크톱은 [Linux 빌드](https://cursor.com/downloads) (AppImage / deb)가 있다. 무정전 서버에서는 데스크톱보다 CLI worker가 맞다. 노트북을 꺼도 에이전트가 서버에서 계속 돈다.
+
+```bash
+curl https://cursor.com/install -fsS | bash
+cd /path/to/reaper-ai
+agent login
+agent worker start --name reaper-linux
+```
+
+지시는 [cursor.com/agents](https://cursor.com/agents) 또는 폰 앱에서 이 머신을 고르면 된다. Remote SSH로 노트북 Cursor만 열어 두면, 노트북이 끊길 때 에이전트도 끊긴다.
+

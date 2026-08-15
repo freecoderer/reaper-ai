@@ -1,5 +1,8 @@
 build/
+build-linux/
 out/
+tools/reaper/
+tools/reaper-*.tar.xz
 third_party/
 .vs/
 CMakeUserPresets.json

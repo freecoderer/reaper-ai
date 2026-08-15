@@ -57,7 +57,16 @@ void log_init(const char* resource_path) {
   }
   std::string path = "reaper_production_os.log";
   if (resource_path && resource_path[0] != '\0') {
-    path = std::string(resource_path) + "\\reaper_production_os.log";
+#ifdef _WIN32
+    const char sep = '\\';
+#else
+    const char sep = '/';
+#endif
+    path = std::string(resource_path);
+    if (path.back() != '/' && path.back() != '\\') {
+      path.push_back(sep);
+    }
+    path += "reaper_production_os.log";
   }
   g_log_file.open(path, std::ios::out | std::ios::app);
 }
