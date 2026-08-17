@@ -166,7 +166,11 @@ Read-only questions must use snapshot/context tools only. If REAPER is unreachab
 
 Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
 
-Action: `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+
+`create_accompaniment` is source-conditioned drums/bass from an analyzable item. It is not general MIDI composition. Missing writes (time signature, mute/solo, source-free melody) must be reported as capability gaps. Do not use REAPER GUI/computer-use as a fallback.
+
+Inventory: `docs/capability-matrix.md`.
 
 Stdio server: `python -m agent.mcp` (official MCP Python SDK, newline-delimited JSON-RPC). Hermes launches it with `PYTHONPATH`, `REAPER_HOST`, and `REAPER_PORT` taken from the managed REAPER configuration. Do not use Content-Length / LSP framing on this stdio socket.
 
@@ -193,10 +197,12 @@ Linux: `reaper` profile, MCP, Tailscale, Hermes Desktop backend (`serve` or `das
 
 Then from Hermes Desktop on the `reaper` profile:
 
-1. `get_project_snapshot` returns the real track list.
+1. `get_project_snapshot` returns the real track list / BPM.
 2. Repeat the snapshot; undo labels / tracks are unchanged.
-3. One safe mix mutation (for example pan/volume via `apply_mix`).
-4. Snapshot shows the change.
-5. `undo` restores the previous snapshot.
+3. `"BPM을 105로 바꿔"` → `apply_project_settings` → snapshot tempo is 105.
+4. `undo` restores the previous BPM.
+5. One safe track-level write (`create_track` / `update_track`).
+6. One existing mix / sound / automation write still works.
+7. Missing capabilities (time signature write, empty-track melody) are reported as gaps — no GUI fallback.
 
 Phase 0–16 tests remain the Windows/Linux REAPER e2e suite (`tests/e2e/*.py`, including `test_snapshot.py` and `test_mcp.py`).

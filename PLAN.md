@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.16.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), and Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile) are complete. The current milestone is Phase 19 — Personal AI Advisor. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16.
+**Current implementation (version 0.16.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), and Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 19 yet.** Inserted before Phase 19: capability-closure **CB-00–CB-04**. The current milestone is **CB-00 — Capability Parity & Production Surface Audit**. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
 
 ## 0. Project Definition
 
@@ -255,6 +255,7 @@ Work toward personal usefulness in this order:
 CONTROL
 → UNDERSTAND
 → CONNECT
+→ CLOSE          (CB-00–CB-04; before Phase 19)
 → ADVISE
 → ACT
 → VERIFY
@@ -267,6 +268,7 @@ Meaning:
 - **CONTROL** — deterministic REAPER mutation (Phases 0–16)
 - **UNDERSTAND** — canonical Project Snapshot / Context (Phase 17)
 - **CONNECT** — thin MCP adapter over the existing backend (Phase 18)
+- **CLOSE** — capability parity + generative MIDI + authoring + target resolver + macros (CB-00–CB-04). Phase 19 does not start until this vocabulary works in Hermes.
 - **ADVISE** — read-only personal AI advisor via external agents (Phase 19)
 - **ACT** — explicit Apply of a production plan (Phase 20)
 - **VERIFY** — before/after snapshot comparison and undo (Phases 20–21)
@@ -2136,7 +2138,7 @@ Do not bind the core architecture to MCP or to any single LLM provider.
 - Mutate REAPER from advisor/read tools.
 - Skip Production IR → Command IR → Validator → Executor.
 
-MCP tools wrap existing services (`get_project_state` / snapshot, `analyze_source`, `apply_mix`, `apply_sound`, accompaniment, arrangement, undo/redo, and later effect automation). They do not reimplement them.
+MCP tools wrap existing services (`get_project_state` / snapshot, `analyze_source`, `apply_mix`, `apply_sound`, accompaniment, arrangement, undo/redo, effect automation, and CB-00 semantic wrappers such as `apply_project_settings`). They do not reimplement them. Live inventory: `docs/capability-matrix.md`.
 
 ---
 
@@ -2409,7 +2411,12 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | Checkpoint | Freeze Phase 0–16 | **complete** — `docs/architecture.md`, `docs/debt.md` |
 | 17 | Project Snapshot / Context Engine | **complete** (0.16.0) |
 | 18 | Thin MCP Adapter + Linux Hermes remote | **complete** (0.16.0) |
-| 19 | Personal AI Advisor | **current milestone** |
+| CB-00 | Capability Parity & Production Surface Audit | **current** — `docs/capability-matrix.md` |
+| CB-01 | Generative MIDI Composition | future (after CB-00 acceptance) |
+| CB-02 | Project Authoring Basics | future |
+| CB-03 | Target & Musical Context Resolver | future |
+| CB-04 | Production Macro Layer | future |
+| 19 | Personal AI Advisor | future — **do not start until CB-00–CB-04** |
 | 20 | Advice → Apply → Verify → Undo | future |
 | 21 | Snapshot History / Version Comparison | future |
 | 22 | Render + Mix Analysis | future (was old Phase 17) |
@@ -2417,11 +2424,15 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | 24 | DSP Graph IR + Validation | future (was old Phase 20) |
 | 25 | JSFX Custom Effect Synthesis | future (was old Phase 21) |
 | 26 | Audio-Reactive Generated Effects | future (was old Phase 22) |
+| 27 | Natural Language Production Workflows | future |
+| 28 | Reliability / Personal Production OS 1.0 | future |
+
+CB-00–CB-04 are capability-closure work, not a renumbering of Phases 0–18. Completed phases keep their numbers and history.
 
 Near-term priority chain:
 
 ```text
-CONTROL → UNDERSTAND → CONNECT → ADVISE → ACT → VERIFY → PRODUCE → EXTEND DSP
+CONTROL → UNDERSTAND → CONNECT → CLOSE (CB-00–CB-04) → ADVISE → ACT → VERIFY → PRODUCE → EXTEND DSP
 ```
 
 Roadmap revision: the former Phase 19 (Conversational Production OS) is not deleted. It is split across Phases 17–21. Custom DSP is deferred until personal control, understanding, connection, advice, apply, and verify exist. Do not build a proprietary LLM agent runtime before that path exists.
@@ -3053,6 +3064,73 @@ An MCP client can read compact project context
 
 ---
 
+## CB-00 — Capability Parity & Production Surface Audit
+
+**Status:** current (on 0.16.0). Does not renumber Phases 0–18. Does not start Phase 19.
+
+Close the gap between Phase 0–16 core capabilities and what Hermes can actually call. Maintain `docs/capability-matrix.md` from **code**, not from PLAN claims.
+
+Classes: **A** core+MCP, **B** core but MCP missing, **C** partial, **D** intentionally internal, **E** genuinely missing.
+
+High-level MCP only. Prefer `apply_project_settings` over raw `set_tempo` as the agent-facing name. If a backend write does not exist (time signature, mute/solo, source-free melody), report a capability gap. Never fall back to REAPER computer-use, piano-roll clicking, or silently substituting another musical role.
+
+`create_accompaniment` = source-conditioned drums/bass from an analyzable MIDI/audio item. Not melody/pad/synth. Not empty-track bass. CB-01 will add `create_midi_part`.
+
+Acceptance (real snapshot verify, no false success):
+
+```text
+read project
+→ apply_project_settings tempo_bpm=105
+→ snapshot tempo is 105
+→ undo restores previous tempo
+→ one existing track-level write
+→ one existing mix write
+→ one existing sound-design write
+→ one existing automation write
+```
+
+One user request → one logical undo block.
+
+Do not start CB-01 until this acceptance path passes.
+
+---
+
+## CB-01 — Generative MIDI Composition
+
+**Status:** future. Do not implement in the CB-00 session.
+
+Keep `create_accompaniment` as source-conditioned generation.
+
+Add `create_midi_part` for source-free roles: melody, bass, chords, arpeggio, pad, counter_melody. Empty tracks are valid. Style is a parameter/policy set (first preset: `dream_pop`), not a hard-coded MIDI clip.
+
+Uses existing Phase 4 MIDI Command IR after Production IR validation.
+
+---
+
+## CB-02 — Project Authoring Basics
+
+**Status:** future.
+
+Reuse CB-00 tools so an empty project can start from natural language: tempo, create/rename tracks, create/update sections, range expressions (`bars 1–8`, `Verse`, `current selection`).
+
+---
+
+## CB-03 — Target & Musical Context Resolver
+
+**Status:** future.
+
+Resolve “두 번째 asdf”, “chorus guitar”, “last synth” to stable IDs + confidence. Ask when ambiguous. Musical context priority: explicit user constraints → project harmony → nearby MIDI → audio harmony → generated chords → deterministic default. Label FACT vs default.
+
+---
+
+## CB-04 — Production Macro Layer
+
+**Status:** future.
+
+Hermes must not chain dozens of raw tools for “8-bar dream pop verse”. Emit a structured `ProductionPlan` of existing high-level operations (settings, section, parts, mix). Each stage remains verifiable. Not one opaque mega-command.
+
+---
+
 ## Phase 19 — Personal AI Advisor
 
 Use Codex / Hermes / other capable MCP clients as the initial reasoning layer.
@@ -3300,6 +3378,24 @@ Examples:
 Sidechain / control-signal graphs plus REAPER routing.
 
 Acceptance: see First Audio-Reactive DSP Acceptance Test.
+
+---
+
+## Phase 27 — Natural Language Production Workflows
+
+**Status:** future. After CB-00–CB-04 and Phases 19–26 as applicable.
+
+Orchestrate existing engines toward one user goal (analyze → section → parts → sound → mix → verify). Intermediate steps stay structured and traceable (`ProductionPlan`: goal, constraints, steps, expected changes, risk, verification). Users may inspect the plan before Apply.
+
+---
+
+## Phase 28 — Reliability / Personal Production OS 1.0
+
+**Status:** future.
+
+Prefer honest failure (“REAPER unreachable”, “capability missing”) over fake success. Confirm destructive bulk edits. Observe user request, resolved targets, Production IR, tools, Command IR, transaction, verification, errors, latency. Keep MCP high-level; do not turn it into a chatty raw-API surface.
+
+Natural Language REAPER OS 1.0 is judged by whether a user can express a normal production intention and have it safely resolved, executed, verified, and undone — not by phase count.
 
 ---
 
@@ -3720,8 +3816,19 @@ Project Snapshot / Context Engine  ← Phase 17 complete (0.16.0)
 CONNECT
 Thin MCP Adapter                   ← Phase 18 complete (0.16.0)
 ↓
+CLOSE
+Capability parity / MCP surface    ← CB-00 current
+↓
+Generative MIDI composition        ← CB-01
+↓
+Project authoring basics           ← CB-02
+↓
+Target + musical context resolver  ← CB-03
+↓
+Production macro layer             ← CB-04
+↓
 ADVISE
-Personal AI Advisor                ← Phase 19 current
+Personal AI Advisor                ← Phase 19 (not started)
 ↓
 ACT + VERIFY
 Advice → Apply → Verify → Undo     ← Phase 20
@@ -3739,9 +3846,13 @@ DSP Graph IR + Validation          ← Phase 24
 JSFX Custom Effect Synthesis       ← Phase 25
 ↓
 Audio-Reactive Generated FX        ← Phase 26
+↓
+Natural Language workflows         ← Phase 27
+↓
+Reliability / Production OS 1.0    ← Phase 28
 ```
 
-The architectural checkpoint is complete. Phase 17–18 are complete. Do not jump to mastering or generated DSP before advisor apply/verify exists.
+The architectural checkpoint is complete. Phase 17–18 are complete. Finish CB-00–CB-04 before Phase 19. Do not jump to mastering or generated DSP before advisor apply/verify exists.
 
 ---
 
@@ -3771,8 +3882,12 @@ When working on this repository:
 20. This project is PERSONAL-USE-FIRST. Do not build a proprietary LLM agent runtime prematurely. External high-capability agents provide conversation, reasoning, tool selection, and model access.
 21. MCP tools and any future custom API agent must reuse Production IR → Command IR → Validator → Executor → C++ extension.
 22. Advice and Apply are separate operations. Advisor/read tools must not mutate REAPER.
-23. Do not modify or rewrite completed Phase 0–16. Do not refactor working systems solely because external projects use another architecture.
+23. Do not modify or rewrite completed Phase 0–16. Do not refactor working systems solely because external projects use another architecture. Bug fixes, missing MCP exposure, and narrowly scoped capability extensions are allowed.
 24. Freeze Phase 0–16 at the architectural checkpoint before starting Phase 17.
+25. If a backend capability is missing, report the gap. Do not use REAPER computer-use, piano-roll clicking, or mouse/keyboard automation as a fallback. Do not silently substitute another musical role.
+26. Do not start Phase 19 until CB-00–CB-04 are done. Do not start CB-01 until CB-00 acceptance passes. Consult `docs/capability-matrix.md` instead of trusting PLAN/README claims about what Hermes can call.
+27. `create_accompaniment` is source-conditioned drums/bass. Source-free composition is CB-01 `create_midi_part`.
+28. One user-facing write should be one logical undo block. Verify with a new snapshot. Never claim success without inspection.
 
 ---
 
@@ -3780,12 +3895,13 @@ When working on this repository:
 
 **Version:** 0.16.0  
 **Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18  
-**Current milestone:** Phase 19 — Personal AI Advisor  
+**Current milestone:** CB-00 — Capability Parity & Production Surface Audit  
+**Do not start:** CB-01, Phase 19  
 **Project mode:** PERSONAL-USE-FIRST
 
-Do not attempt the full roadmap. Do not implement advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
+Do not attempt the full roadmap. Do not implement generative MIDI, advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
 
-Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
+Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. CB-00 only adds semantic MCP wrappers over existing Command IR and keeps `docs/capability-matrix.md` honest. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
 Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 

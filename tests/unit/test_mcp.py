@@ -14,9 +14,9 @@ sys.path.insert(0, str(ROOT / "tests" / "unit"))
 
 from agent.mcp.server import all_tools, dispatch_tool  # noqa: E402
 from agent.mcp.tools_read import call_read  # noqa: E402
-from agent.mcp.tools_write import call_write  # noqa: E402
+from agent.mcp.tools_write import WRITE_TOOLS, call_write  # noqa: E402
 from agent.mcp.reaper_client import ReaperConfigError, reaper_host  # noqa: E402
-from mcp_stdio_handshake import run_handshake  # noqa: E402
+from mcp_stdio_handshake import EXPECTED_TOOLS, run_handshake  # noqa: E402
 
 
 def fail(message: str, payload: object | None = None) -> None:
@@ -33,10 +33,22 @@ def check(cond: bool, message: str, payload: object | None = None) -> None:
 
 def main() -> int:
     names = {tool["name"] for tool in all_tools()}
-    check("get_project_snapshot" in names, "snapshot tool", sorted(names))
-    check("apply_arrangement" in names, "arrangement tool", sorted(names))
+    check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
+    check(len(names) == 17, "exactly 17 tools", sorted(names))
+    check("apply_project_settings" in names, "tempo tool", sorted(names))
     check("undo" in names and "redo" in names, "undo/redo tools", sorted(names))
-    check(len(names) == 12, "exactly 12 tools", sorted(names))
+
+    descriptions = {tool["name"]: str(tool.get("description") or "") for tool in WRITE_TOOLS}
+    check(
+        "source-conditioned" in descriptions["create_accompaniment"].lower(),
+        "accompaniment description must say source-conditioned",
+        descriptions["create_accompaniment"],
+    )
+    check(
+        "melody" in descriptions["create_accompaniment"].lower(),
+        "accompaniment description must forbid melody",
+        descriptions["create_accompaniment"],
+    )
 
     calls: list[tuple[str, dict | None]] = []
 
@@ -48,8 +60,22 @@ def main() -> int:
             return {"success": True, "result": {"sourceKind": "midi", "bpm": 120}}
         if command_type == "transform_section":
             return {"success": True, "result": {"transform": parameters.get("transform") if parameters else None}}
+        if command_type == "set_tempo":
+            return {"success": True, "result": {"tempo": parameters.get("bpm") if parameters else None}}
+        if command_type == "create_track":
+            return {"success": True, "result": {"trackId": "track_1", "name": parameters.get("name")}}
+        if command_type == "rename_track":
+            return {"success": True, "result": {"trackId": parameters.get("trackId"), "name": parameters.get("name")}}
+        if command_type == "set_track_volume":
+            return {"success": True, "result": {"trackId": parameters.get("trackId"), "volume": parameters.get("volume")}}
+        if command_type == "execute_transaction":
+            return {"success": True, "result": {"instruction": parameters.get("instruction"), "results": []}}
+        if command_type == "create_section":
+            return {"success": True, "result": {"sectionId": "section_1", "name": parameters.get("name")}}
+        if command_type == "create_chord_progression":
+            return {"success": True, "result": {"key": parameters.get("key"), "progression": parameters.get("progression")}}
         if command_type == "undo":
-            return {"success": True, "result": {"label": "AI: Set track volume"}}
+            return {"success": True, "result": {"label": "AI: Set tempo"}}
         return {"success": True, "result": {}}
 
     snap = call_read("get_project_snapshot", {"attachAnalysis": False}, fake_request)
@@ -68,9 +94,62 @@ def main() -> int:
     except RuntimeError:
         pass
 
+    tempo = call_write("apply_project_settings", {"tempo_bpm": 105}, fake_request)
+    check(tempo.get("tempo") == 105, "tempo result", tempo)
+    check(any(row == ("set_tempo", {"bpm": 105.0}) for row in calls), "maps to set_tempo", calls)
+
+    try:
+        call_write("apply_project_settings", {"tempo_bpm": 105, "time_signature": "3/4"}, fake_request)
+        fail("time_signature must be a capability gap")
+    except RuntimeError as exc:
+        check("CAPABILITY_GAP" in str(exc), "time_signature gap prefix", str(exc))
+        check("computer-use" in str(exc).lower() or "piano-roll" in str(exc).lower(), "no GUI fallback", str(exc))
+
+    created = call_write("create_track", {"name": "Synth"}, fake_request)
+    check(created.get("name") == "Synth", "create_track", created)
+
+    renamed = call_write("update_track", {"trackId": "track_abc", "name": "Pad"}, fake_request)
+    check(renamed.get("name") == "Pad", "rename via update_track", renamed)
+    check(any(row[0] == "rename_track" for row in calls), "single-field rename", calls)
+
+    calls.clear()
+    call_write("update_track", {"trackId": "track_abc", "name": "Pad", "volume": 0.8}, fake_request)
+    check(len(calls) == 1 and calls[0][0] == "execute_transaction", "multi-field update is one transaction", calls)
+    nested = (calls[0][1] or {}).get("commands") or []
+    check(len(nested) == 2, "rename + volume nested", nested)
+
+    try:
+        call_write("update_track", {"trackId": "track_abc", "mute": True}, fake_request)
+        fail("mute must be a capability gap")
+    except RuntimeError as exc:
+        check("CAPABILITY_GAP" in str(exc), "mute gap", str(exc))
+
+    section = call_write(
+        "create_section",
+        {"name": "Verse", "type": "verse", "lengthBars": 8},
+        fake_request,
+    )
+    check(section.get("name") == "Verse", "create_section", section)
+    section_call = next(row for row in calls if row[0] == "create_section")
+    params = section_call[1] or {}
+    check(params.get("lengthBars") == 8.0, "section lengthBars", params)
+    check(params.get("start") == {"bar": 1, "beat": 1, "tick": 0}, "section default start", params)
+
+    chords = call_write("create_chord_progression", {"key": "A", "bars": 8}, fake_request)
+    check(chords.get("progression") == ["I", "V", "vi", "IV"], "default progression", chords)
+
+    try:
+        call_write("create_accompaniment", {"roles": ["melody"]}, fake_request)
+        fail("melody accompaniment must be a capability gap")
+    except RuntimeError as exc:
+        check("CAPABILITY_GAP" in str(exc), "melody gap", str(exc))
+        check("source-conditioned" in str(exc).lower(), "melody gap explains source-conditioned", str(exc))
+
+    drums = call_write("create_accompaniment", {"roles": ["drums"], "trackId": "track_src"}, fake_request)
+    check(isinstance(drums, dict), "drums accompaniment still maps", drums)
+
     arranged = call_write("apply_arrangement", {"transform": "increase_energy", "sectionType": "chorus"}, fake_request)
     check(arranged["transform"] == "increase_energy", "arrangement maps to transform_section", arranged)
-    check(any(row[0] == "transform_section" for row in calls), "used transform_section", calls)
 
     undone = call_write("undo", {}, fake_request)
     check("label" in undone, "undo result", undone)

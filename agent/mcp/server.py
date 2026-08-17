@@ -21,7 +21,9 @@ WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
     "REAPER production tools. Read ProjectSnapshot before edits. "
     "Read-only tools must never mutate. Action tools compile through "
-    "existing Command IR."
+    "existing Command IR. apply_project_settings changes tempo only. "
+    "create_accompaniment is source-conditioned drums/bass, not general MIDI. "
+    "If a capability is missing, return the gap; never use REAPER GUI fallback."
 )
 
 log = logging.getLogger("agent.mcp")

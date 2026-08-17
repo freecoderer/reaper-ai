@@ -243,9 +243,12 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 `agent/mcp/` is CONNECT, not a second backend. Host comes from `REAPER_HOST` (required); port from `REAPER_PORT` (default 19847). No localhost default in the external client.
 
 **Read:** `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`  
-**Action:** `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement` (`transform_section`), `create_accompaniment`, `undo`, `redo`
+**Action (Phase 18):** `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement` (`transform_section`), `create_accompaniment`, `undo`, `redo`  
+**Action (CB-00):** `apply_project_settings` (`set_tempo`), `create_track`, `update_track`, `create_section`, `create_chord_progression`
 
-Action tools compile through Production IR → Command IR → Validator → Executor. Read tools must not mutate REAPER.
+`create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write, and source-free MIDI composition are not implemented; tools must report the gap rather than using GUI fallback.
+
+Inventory: `docs/capability-matrix.md`. Action tools compile through Production IR → Command IR → Validator → Executor, or wrap an existing Command IR type with the same validator/executor. Read tools must not mutate REAPER.
 
 The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The default Telegram/Todoist/Obsidian profile (`~/.hermes`) is never patched.
 
@@ -255,8 +258,8 @@ The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The defau
 
 Frozen: Phases 0–16 (control path through effect automation).
 
-Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18).
+Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite).
 
-Not started: advisor (19), advice→apply→verify (20), snapshot history (21), render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
+Not started: CB-01 generative MIDI, CB-02–CB-04, advisor (19), advice→apply→verify (20), snapshot history (21), render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
 
 Do not implement those as hidden refactors of Phase 0–16.

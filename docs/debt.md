@@ -61,6 +61,8 @@ Do **not** “clean these up” as a hidden rewrite of working phases. Promote a
 34. Default 5 s / heavy 20 s main-thread waits. Long analyzes or huge MIDI items can still time out.
 35. Building copies the plugin into UserPlugins; REAPER must be closed or restarted to load a new binary. A copy also sitting in the resource-folder root (if present) is leftover, not the load path.
 
+36. MCP subset vs Command IR is recorded in `docs/capability-matrix.md`. CB-00 exposed tempo/track/section/chords through semantic MCP tools without changing C++. Remaining B/E items stay there until later CB phases.
+
 ## What is not debt
 
 - Loopback-only IPC.

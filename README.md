@@ -2,21 +2,28 @@
 
 Natural-Language Music Production OS on REAPER. 장기 방향은 [PLAN.md](PLAN.md)를 따른다.
 
-Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). 현재 마일스톤은 Phase 19 Personal AI Advisor. 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
+Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). Phase 19는 아직 시작하지 않는다. 현재 마일스톤은 CB-00 Capability Parity (CB-00–CB-04가 Phase 19 앞의 capability closure). 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
 
 Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP, 설치된 플러그인 레지스트리와 트랙 FX 검사/삽입/파라미터, capability로 플러그인을 고르는 Sound Design / Effects Engine MVP, 섹션·타임라인 기준 FX 오토메이션. LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
 
 가까운 로드맵 (PLAN.md):
 
 ```text
-17 Project Snapshot / Context  ← complete (0.16.0)
-→ 18 Thin MCP Adapter          ← complete (0.16.0)
-→ 19 Personal AI Advisor       ← current
+17 Project Snapshot / Context     ← complete (0.16.0)
+→ 18 Thin MCP Adapter             ← complete (0.16.0)
+→ CB-00 Capability parity         ← current
+→ CB-01 Generative MIDI
+→ CB-02 Project authoring
+→ CB-03 Target / context resolver
+→ CB-04 Production macros
+→ 19 Personal AI Advisor          ← not started
 → 20 Advice → Apply → Verify → Undo
 → 21 Snapshot History
 → 22 Render + Mix Analysis
 → 23 Mastering MVP
 → 24–26 DSP Graph / JSFX / audio-reactive FX
+→ 27 Natural-language workflows
+→ 28 Reliability / Production OS 1.0
 ```
 
 ```text
