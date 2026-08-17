@@ -21,9 +21,11 @@ sys.path.insert(0, str(ROOT))
 
 from hermes.reaper.install_profile import (  # noqa: E402
     DASHBOARD_AUTH_KEYS,
+    count_reaper_ai_mcp_keys,
     ensure_dashboard_auth,
     env_key_count,
     install_env_example,
+    install_mcp,
     main as install_main,
     nonempty_env_values,
     profile_dir,
@@ -88,11 +90,21 @@ def posix_path(path: Path) -> str:
 def isolated_home(tmp: Path):
     home = tmp / "home"
     home.mkdir(parents=True, exist_ok=True)
-    keys = ("HOME", "USERPROFILE", "HERMES_ROOT")
+    keys = (
+        "HOME",
+        "USERPROFILE",
+        "HERMES_ROOT",
+        "REAPER_HOST",
+        "REAPER_PORT",
+        "REAPER_AI_ROOT",
+        "REAPER_AI_PYTHON",
+    )
     old = {key: os.environ.get(key) for key in keys}
     os.environ["HOME"] = str(home)
     os.environ["USERPROFILE"] = str(home)
     os.environ["HERMES_ROOT"] = str(home / ".hermes")
+    os.environ.pop("REAPER_HOST", None)
+    os.environ.pop("REAPER_PORT", None)
     try:
         yield home
     finally:
@@ -353,7 +365,11 @@ def test_default_hermes_profile_untouched(tmp: Path) -> None:
         default.write_text(original, encoding="utf-8")
         reaper = home / ".hermes" / "profiles" / "reaper"
         reaper.mkdir(parents=True)
-        (reaper / "config.yaml").write_text("# isolated reaper profile\n", encoding="utf-8")
+        (reaper / "config.yaml").write_text(
+            "mcp_servers:\n  reaper-ai:\n    command: leftover\n  reaper-ai:\n    command: leftover2\n",
+            encoding="utf-8",
+        )
+        write_connectivity_env(home, host="100.64.77.77")
         os.environ["REAPER_AI_ROOT"] = str(ROOT)
         rc = install_main()
         check(rc == 0, f"install_main returned {rc}")
@@ -361,6 +377,15 @@ def test_default_hermes_profile_untouched(tmp: Path) -> None:
         check("agent.mcp" not in default.read_text(encoding="utf-8"), "default profile gained MCP")
         reaper_cfg = (reaper / "config.yaml").read_text(encoding="utf-8")
         check("reaper-ai" in reaper_cfg, "reaper profile missing MCP")
+        check(count_reaper_ai_mcp_keys(reaper_cfg) == 1, f"duplicate reaper-ai MCP keys:\n{reaper_cfg}")
+        check("PYTHONPATH:" in reaper_cfg, "MCP env missing PYTHONPATH")
+        check("REAPER_HOST:" in reaper_cfg and "100.64.77.77" in reaper_cfg, "MCP env missing REAPER_HOST")
+        check("REAPER_PORT:" in reaper_cfg, "MCP env missing REAPER_PORT")
+        check("100.112.190.70" not in reaper_cfg, "hardcoded live host written into profile")
+        leftover = reaper / "config.yaml"
+        install_mcp(reaper, ROOT, None)
+        again = leftover.read_text(encoding="utf-8")
+        check(count_reaper_ai_mcp_keys(again) == 1, f"second install_mcp duplicated MCP:\n{again}")
 
 
 def test_git_worktree_stays_clean(tmp: Path) -> None:
@@ -530,12 +555,35 @@ def test_wrapper_missing_auth_mentions_profile_not_secret() -> None:
         check("unit-test-password-value" not in combined, "must not print secrets")
 
 
+def test_healthcheck_requires_mcp_handshake() -> None:
+    text = (ROOT / "scripts" / "linux" / "healthcheck.sh").read_text(encoding="utf-8")
+    check("Content-Length" not in text, "healthcheck still uses Content-Length MCP framing")
+    check("mcp_stdio_handshake.py" in text, "healthcheck must run the NDJSON handshake probe")
+    check("hermes -p reaper mcp test reaper-ai" in text, "healthcheck must run hermes mcp test reaper-ai")
+    check("exactly one reaper-ai" in text or "reaper-ai MCP server entry" in text, "healthcheck must reject duplicate reaper-ai keys")
+
+
+def test_source_does_not_hardcode_live_reaper_host() -> None:
+    needle = "100.112.190.70"
+    tracked = [
+        ROOT / "hermes" / "reaper" / "install_profile.py",
+        ROOT / "hermes" / "reaper" / "mcp-server.yaml",
+        ROOT / "agent" / "mcp" / "server.py",
+        ROOT / "agent" / "mcp" / "reaper_client.py",
+    ]
+    for path in tracked:
+        blob = path.read_text(encoding="utf-8")
+        check(needle not in blob, f"{path.name} hardcodes live REAPER_HOST")
+
+
 def main() -> int:
     test_env_example_has_no_auth_assignments()
     test_systemd_environmentfile_order()
     test_bootstrap_does_not_chmod_helpers()
     test_bootstrap_does_not_touch_telegram()
     test_upsert_auth_is_idempotent()
+    test_healthcheck_requires_mcp_handshake()
+    test_source_does_not_hardcode_live_reaper_host()
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
         test_install_env_twice_does_not_duplicate_or_rotate(tmp / "twice")

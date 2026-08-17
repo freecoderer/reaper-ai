@@ -1,5 +1,5 @@
 """Thin MCP adapter over existing Production / Command IR."""
 
-from agent.mcp.server import main, serve
+from agent.mcp.server import all_tools, dispatch_tool, main
 
-__all__ = ["main", "serve"]
+__all__ = ["all_tools", "dispatch_tool", "main"]

@@ -10,11 +10,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests" / "unit"))
 
-from agent.mcp.server import handle_request, serve  # noqa: E402
+from agent.mcp.server import all_tools, dispatch_tool  # noqa: E402
 from agent.mcp.tools_read import call_read  # noqa: E402
 from agent.mcp.tools_write import call_write  # noqa: E402
 from agent.mcp.reaper_client import ReaperConfigError, reaper_host  # noqa: E402
+from mcp_stdio_handshake import run_handshake  # noqa: E402
 
 
 def fail(message: str, payload: object | None = None) -> None:
@@ -30,11 +32,7 @@ def check(cond: bool, message: str, payload: object | None = None) -> None:
 
 
 def main() -> int:
-    init = handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-    check(init is not None and init.get("result", {}).get("serverInfo", {}).get("name") == "reaper-ai", "initialize", init)
-
-    listed = handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-    names = {tool["name"] for tool in listed["result"]["tools"]}  # type: ignore[index]
+    names = {tool["name"] for tool in all_tools()}
     check("get_project_snapshot" in names, "snapshot tool", sorted(names))
     check("apply_arrangement" in names, "arrangement tool", sorted(names))
     check("undo" in names and "redo" in names, "undo/redo tools", sorted(names))
@@ -77,6 +75,12 @@ def main() -> int:
     undone = call_write("undo", {}, fake_request)
     check("label" in undone, "undo result", undone)
 
+    try:
+        dispatch_tool("not_a_tool", {})
+        fail("unknown tool must raise")
+    except RuntimeError:
+        pass
+
     saved = os.environ.pop("REAPER_HOST", None)
     try:
         reaper_host(load_files=False)
@@ -87,16 +91,7 @@ def main() -> int:
         if saved is not None:
             os.environ["REAPER_HOST"] = saved
 
-    from io import BytesIO
-
-    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode("utf-8")
-    framed = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii") + payload
-    stdin = BytesIO(framed)
-    stdout = BytesIO()
-    serve(stdin, stdout)
-    raw = stdout.getvalue().decode("utf-8")
-    check("reaper-ai" in raw and "Content-Length:" in raw, "stdio initialize framing", raw)
-
+    run_handshake(sys.executable, ROOT)
     print("PASS: MCP adapter unit tests")
     return 0
 

@@ -1,6 +1,10 @@
 # Managed MCP server block for the isolated `reaper` Hermes profile.
 # Installed under ~/.hermes/profiles/reaper/config.yaml only.
 # Never copied into the default ~/.hermes profile.
+#
+# install_profile.py writes resolved PYTHONPATH / REAPER_HOST / REAPER_PORT
+# from the managed REAPER configuration (process env + reaper.env).
+# Do not put a machine-specific host/port in this tracked file.
 
 mcp_servers:
   reaper-ai:

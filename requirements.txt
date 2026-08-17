@@ -1,3 +1,3 @@
-# Thin MCP adapter (agent.mcp) uses the Python standard library only.
-# This file exists so bootstrap/deploy can `pip install -r requirements.txt`
-# without pulling a second REAPER stack or an MCP SDK.
+# Official MCP Python SDK — stdio JSON-RPC for Hermes (newline-delimited).
+# Pin <2: v2 is a separate API line. 1.x stdio matches Hermes v0.20.x.
+mcp>=1.28.1,<2

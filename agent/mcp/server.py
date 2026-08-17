@@ -1,147 +1,108 @@
-"""stdio MCP server: Hermes/Codex adapter over existing Command IR.
+"""stdio MCP server: Hermes adapter over existing Command IR.
 
-Framing is MCP stdio (Content-Length headers). This process never talks to
-raw REAPER APIs.
+Transport is the official MCP Python SDK stdio layer: one newline-delimited
+JSON-RPC object per stdin/stdout line. This process never talks to raw
+REAPER APIs. Tool bodies stay in tools_read / tools_write / reaper_client.
 """
 
 from __future__ import annotations
 
-import json
+import logging
 import sys
-from typing import Any, BinaryIO
+from typing import Any
 
 from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
 SERVER_VERSION = "0.16.0"
-PROTOCOL_VERSION = "2024-11-05"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
+INSTRUCTIONS = (
+    "REAPER production tools. Read ProjectSnapshot before edits. "
+    "Read-only tools must never mutate. Action tools compile through "
+    "existing Command IR."
+)
+
+log = logging.getLogger("agent.mcp")
 
 
 def all_tools() -> list[dict[str, Any]]:
     return [*READ_TOOLS, *WRITE_TOOLS]
 
 
-def handle_request(message: dict[str, Any]) -> dict[str, Any] | None:
-    method = message.get("method")
-    msg_id = message.get("id")
-    params = message.get("params") if isinstance(message.get("params"), dict) else {}
-
-    if method in {"notifications/initialized", "initialized", "notifications/cancelled"}:
-        return None
-    if msg_id is None:
-        return None
-
-    try:
-        if method == "initialize":
-            result: Any = {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "reaper-ai", "version": SERVER_VERSION},
-                "instructions": (
-                    "REAPER production tools. Read ProjectSnapshot before edits. "
-                    "Read-only tools must never mutate. Action tools compile through "
-                    "existing Command IR."
-                ),
-            }
-        elif method == "ping":
-            result = {}
-        elif method == "tools/list":
-            result = {"tools": all_tools()}
-        elif method == "tools/call":
-            name = str(params.get("name") or "")
-            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-            if name in READ_NAMES:
-                payload = call_read(name, arguments, request)
-            elif name in WRITE_NAMES:
-                payload = call_write(name, arguments, request)
-            else:
-                raise RuntimeError(f"Unknown tool: {name}")
-            result = {
-                "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-                "structuredContent": payload,
-                "isError": False,
-            }
-        else:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {"code": -32601, "message": f"Method not found: {method}"},
-            }
-        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
-    except ReaperConfigError as exc:
-        return _tool_or_error(method, msg_id, str(exc))
-    except Exception as exc:
-        return _tool_or_error(method, msg_id, str(exc))
+def dispatch_tool(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
+    arguments = arguments or {}
+    if name in READ_NAMES:
+        return call_read(name, arguments, request)
+    if name in WRITE_NAMES:
+        return call_write(name, arguments, request)
+    raise RuntimeError(f"Unknown tool: {name}")
 
 
-def _tool_or_error(method: Any, msg_id: Any, text: str) -> dict[str, Any]:
-    if method == "tools/call":
-        return {
-            "jsonrpc": "2.0",
-            "id": msg_id,
-            "result": {
-                "content": [{"type": "text", "text": text}],
-                "isError": True,
-            },
-        }
-    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": text}}
+def create_server():
+    """Build the official MCP Server. Tool handlers call dispatch_tool only."""
+    import mcp.types as types
+    from mcp.server.lowlevel import Server
 
+    app = Server("reaper-ai", version=SERVER_VERSION, instructions=INSTRUCTIONS)
 
-def _read_message(stdin: BinaryIO) -> dict[str, Any] | None:
-    headers: dict[str, str] = {}
-    while True:
-        line = stdin.readline()
-        if line == b"":
-            return None
-        if line in (b"\n", b"\r\n"):
-            break
-        decoded = line.decode("ascii", errors="replace")
-        if ":" in decoded:
-            key, value = decoded.split(":", 1)
-            headers[key.strip().lower()] = value.strip()
-    length_raw = headers.get("content-length")
-    if not length_raw:
-        return None
-    raw = stdin.read(int(length_raw))
-    if not raw:
-        return None
-    payload = json.loads(raw.decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("MCP message must be a JSON object")
-    return payload
-
-
-def _write_message(stdout: BinaryIO, message: dict[str, Any]) -> None:
-    body = json.dumps(message, ensure_ascii=False).encode("utf-8")
-    stdout.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
-    stdout.write(body)
-    stdout.flush()
-
-
-def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
-    stdin_buf = stdin or sys.stdin.buffer
-    stdout_buf = stdout or sys.stdout.buffer
-    while True:
-        try:
-            message = _read_message(stdin_buf)
-        except Exception as exc:
-            _write_message(
-                stdout_buf,
-                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}},
+    @app.list_tools()
+    async def list_tools() -> list[types.Tool]:
+        return [
+            types.Tool(
+                name=str(spec["name"]),
+                description=str(spec.get("description") or ""),
+                inputSchema=spec.get("inputSchema") or {"type": "object"},
             )
-            continue
-        if message is None:
-            return 0
-        response = handle_request(message)
-        if response is not None:
-            _write_message(stdout_buf, response)
+            for spec in all_tools()
+        ]
+
+    @app.call_tool()
+    async def call_tool(name: str, arguments: dict[str, Any]) -> Any:
+        try:
+            return dispatch_tool(name, arguments)
+        except (ReaperConfigError, Exception) as exc:
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=str(exc))],
+                isError=True,
+            )
+
+    return app
+
+
+async def run_stdio() -> None:
+    from mcp.server.stdio import stdio_server
+
+    app = create_server()
+    async with stdio_server() as streams:
+        await app.run(streams[0], streams[1], app.create_initialization_options())
+
+
+def _configure_stdio_logging() -> None:
+    """MCP stdio uses stdout as the wire. Logs must go to stderr only."""
+    logging.basicConfig(
+        level=logging.WARNING,
+        stream=sys.stderr,
+        format="%(levelname)s %(name)s: %(message)s",
+        force=True,
+    )
 
 
 def main() -> int:
-    return serve()
+    _configure_stdio_logging()
+    try:
+        import anyio
+    except ImportError as exc:
+        print(
+            "agent.mcp requires the official MCP Python SDK "
+            "(pip install -r requirements.txt).",
+            file=sys.stderr,
+        )
+        print(str(exc), file=sys.stderr)
+        return 1
+    anyio.run(run_stdio)
+    return 0
 
 
 if __name__ == "__main__":

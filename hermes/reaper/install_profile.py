@@ -7,6 +7,7 @@ Never touches Telegram gateway configuration.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -266,42 +267,175 @@ def install_env_example(path: Path) -> str:
     return f"profile={profile_status}/{auth_status} connectivity={shared_status}"
 
 
+def _yaml_quote(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _line_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _mcp_servers_header(line: str) -> bool:
+    return bool(re.match(r"^[ \t]*mcp_servers:[ \t]*(?:\{\}[ \t]*)?(?:#.*)?$", line))
+
+
+def managed_mcp_env(repo_root: Path) -> dict[str, str]:
+    """PYTHONPATH / REAPER_HOST / REAPER_PORT for the MCP subprocess.
+
+    Hermes filters stdio env to a small allowlist plus this block, so these
+    keys must be explicit. Values come from the process environment and
+    ~/.config/reaper-ai/reaper.env — never from tracked source defaults.
+    """
+    values = {"PYTHONPATH": repo_root.as_posix()}
+    host = os.environ.get("REAPER_HOST", "").strip()
+    port = os.environ.get("REAPER_PORT", "").strip()
+    shared = Path.home() / ".config" / "reaper-ai" / "reaper.env"
+    if shared.is_file():
+        file_vals = nonempty_env_values(
+            shared.read_text(encoding="utf-8"), ("REAPER_HOST", "REAPER_PORT")
+        )
+        if not host:
+            host = file_vals.get("REAPER_HOST", "")
+        if not port:
+            port = file_vals.get("REAPER_PORT", "")
+    if host:
+        values["REAPER_HOST"] = host
+    values["REAPER_PORT"] = port or "19847"
+    return values
+
+
 def mcp_server_block(repo_root: Path, venv_python: str | None) -> str:
     python = venv_python or str(repo_root / ".venv" / "bin" / "python")
     if not Path(python).exists():
         python = shutil.which("python3") or "python3"
-    return "\n".join(
+    env = managed_mcp_env(repo_root)
+    lines = [
+        f"{MCP_BEGIN}",
+        "  reaper-ai:",
+        f"    command: {_yaml_quote(python)}",
+        '    args: ["-m", "agent.mcp"]',
+        f"    cwd: {_yaml_quote(repo_root.as_posix())}",
+        "    env:",
+    ]
+    for key in ("PYTHONPATH", "REAPER_HOST", "REAPER_PORT"):
+        if key in env:
+            lines.append(f"      {key}: {_yaml_quote(env[key])}")
+    lines.extend(
         [
-            f"{MCP_BEGIN}",
-            "  reaper-ai:",
-            f'    command: "{python}"',
-            '    args: ["-m", "agent.mcp"]',
-            f'    cwd: "{repo_root.as_posix()}"',
-            "    env:",
-            f'      PYTHONPATH: "{repo_root.as_posix()}"',
             "    timeout: 180",
             "    connect_timeout: 30",
             "    enabled: true",
             f"{MCP_END}",
         ]
     )
+    return "\n".join(lines)
+
+
+def strip_managed_mcp_blocks(text: str) -> str:
+    """Remove every managed MCP fence, including duplicate leftover blocks."""
+    while True:
+        start = text.find(MCP_BEGIN)
+        end = text.find(MCP_END)
+        if start == -1 or end == -1 or end < start:
+            break
+        text = text[:start] + text[end + len(MCP_END) :]
+    kept: list[str] = []
+    for line in text.splitlines():
+        if line.strip() in {MCP_BEGIN, MCP_END}:
+            continue
+        kept.append(line)
+    result = "\n".join(kept)
+    if text.endswith("\n") and result:
+        result += "\n"
+    return result
+
+
+def remove_reaper_ai_mcp_entries(text: str) -> str:
+    """Drop every mcp_servers.reaper-ai mapping. Other servers stay untouched."""
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    in_servers = False
+    servers_indent = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        indent = _line_indent(line)
+        if _mcp_servers_header(line):
+            in_servers = True
+            servers_indent = indent
+            out.append(line)
+            i += 1
+            continue
+        if in_servers:
+            if stripped and not stripped.startswith("#") and indent <= servers_indent:
+                in_servers = False
+                continue
+            key_match = re.match(r"^([ \t]*)reaper-ai:[ \t]*(.*)$", line)
+            if key_match and indent > servers_indent:
+                key_indent = len(key_match.group(1))
+                rest = key_match.group(2).strip()
+                i += 1
+                if rest and not rest.startswith("#"):
+                    continue
+                while i < len(lines):
+                    nxt = lines[i]
+                    nxt_stripped = nxt.strip()
+                    nxt_indent = _line_indent(nxt)
+                    if not nxt_stripped:
+                        j = i + 1
+                        while j < len(lines) and not lines[j].strip():
+                            j += 1
+                        if j < len(lines) and _line_indent(lines[j]) > key_indent:
+                            i += 1
+                            continue
+                        break
+                    if nxt_stripped.startswith("#") and nxt_indent <= key_indent:
+                        break
+                    if not nxt_stripped.startswith("#") and nxt_indent <= key_indent:
+                        break
+                    i += 1
+                continue
+        out.append(line)
+        i += 1
+    result = "\n".join(out)
+    if text.endswith("\n") and (not result or not result.endswith("\n")):
+        result += "\n"
+    return result
+
+
+def count_reaper_ai_mcp_keys(text: str) -> int:
+    count = 0
+    in_servers = False
+    servers_indent = 0
+    for line in text.splitlines():
+        stripped = line.strip()
+        indent = _line_indent(line)
+        if _mcp_servers_header(line):
+            in_servers = True
+            servers_indent = indent
+            continue
+        if not in_servers:
+            continue
+        if stripped and not stripped.startswith("#") and indent <= servers_indent:
+            in_servers = False
+            continue
+        if re.match(r"^[ \t]*reaper-ai:", line) and indent > servers_indent:
+            count += 1
+    return count
 
 
 def upsert_mcp_block(text: str, block: str) -> str:
-    if MCP_BEGIN in text and MCP_END in text:
-        pre, rest = text.split(MCP_BEGIN, 1)
-        _, post = rest.split(MCP_END, 1)
-        return pre.rstrip() + "\n" + block + post
-    lines = text.splitlines()
+    """Idempotent: exactly one managed reaper-ai MCP server after any number of runs."""
+    cleaned = remove_reaper_ai_mcp_entries(strip_managed_mcp_blocks(text))
+    lines = cleaned.splitlines()
     for i, line in enumerate(lines):
-        if line.strip() == "mcp_servers:" or line.startswith("mcp_servers:"):
-            if "{}" in line:
-                lines[i] = "mcp_servers:"
-                lines[i + 1 : i + 1] = block.splitlines()
-                return "\n".join(lines).rstrip() + "\n"
+        if _mcp_servers_header(line):
+            indent = line[: len(line) - len(line.lstrip(" \t"))]
+            lines[i] = f"{indent}mcp_servers:"
             lines[i + 1 : i + 1] = block.splitlines()
             return "\n".join(lines).rstrip() + "\n"
-    body = text.rstrip()
+    body = cleaned.rstrip()
     prefix = (body + "\n\n") if body else ""
     return prefix + "mcp_servers:\n" + block + "\n"
 
@@ -310,6 +444,11 @@ def install_mcp(path: Path, repo_root: Path, venv_python: str | None) -> str:
     config = path / "config.yaml"
     current = config.read_text(encoding="utf-8") if config.exists() else ""
     updated = upsert_mcp_block(current, mcp_server_block(repo_root, venv_python))
+    if count_reaper_ai_mcp_keys(updated) != 1:
+        raise RuntimeError(
+            f"{config} must contain exactly one reaper-ai MCP server after install "
+            f"(found {count_reaper_ai_mcp_keys(updated)})."
+        )
     if updated == current:
         return "unchanged"
     config.write_text(updated, encoding="utf-8")

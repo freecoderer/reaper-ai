@@ -168,7 +168,9 @@ Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `an
 
 Action: `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
 
-Stdio server: `python -m agent.mcp` with `PYTHONPATH` = repo root.
+Stdio server: `python -m agent.mcp` (official MCP Python SDK, newline-delimited JSON-RPC). Hermes launches it with `PYTHONPATH`, `REAPER_HOST`, and `REAPER_PORT` taken from the managed REAPER configuration. Do not use Content-Length / LSP framing on this stdio socket.
+
+`healthcheck.sh` requires a real MCP `initialize` + `tools/list` handshake, then `hermes -p reaper mcp test reaper-ai`.
 
 ## Prove Telegram isolation
 

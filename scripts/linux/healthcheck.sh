@@ -90,31 +90,40 @@ fi
 
 if [[ -f "$PROFILE_DIR/config.yaml" ]] && grep -q 'agent.mcp' "$PROFILE_DIR/config.yaml"; then
   ok "MCP configuration present in reaper profile"
+  reaper_ai_keys="$(grep -cE '^[[:space:]]*reaper-ai:' "$PROFILE_DIR/config.yaml" || true)"
+  if [[ "$reaper_ai_keys" -eq 1 ]]; then
+    ok "exactly one reaper-ai MCP server entry"
+  else
+    bad "exactly one reaper-ai MCP server entry (found ${reaper_ai_keys:-0})"
+  fi
 else
   bad "MCP configuration present in reaper profile"
 fi
 
 if command -v "$PYTHON" >/dev/null 2>&1 || [[ -x "$PYTHON" ]]; then
-  if "$PYTHON" - "$ROOT" <<'PY'
-import json, sys
-from io import BytesIO
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from agent.mcp.server import serve
-body = json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}).encode()
-stdin = BytesIO(b"Content-Length: %d\r\n\r\n" % len(body) + body)
-stdout = BytesIO()
-serve(stdin, stdout)
-text = stdout.getvalue().decode()
-assert "reaper-ai" in text
-PY
-  then
-    ok "MCP server starts"
+  if "$PYTHON" "$ROOT/tests/unit/mcp_stdio_handshake.py"; then
+    ok "MCP initialize + tools/list handshake"
   else
-    bad "MCP server starts"
+    bad "MCP initialize + tools/list handshake"
   fi
 else
   bad "Python interpreter ($PYTHON)"
+fi
+
+if need_cmd hermes && [[ -f "$PROFILE_DIR/config.yaml" ]] && grep -q 'agent.mcp' "$PROFILE_DIR/config.yaml"; then
+  if command -v timeout >/dev/null 2>&1; then
+    if timeout 25 hermes -p reaper mcp test reaper-ai; then
+      ok "hermes mcp test reaper-ai"
+    else
+      bad "hermes mcp test reaper-ai"
+    fi
+  else
+    if hermes -p reaper mcp test reaper-ai; then
+      ok "hermes mcp test reaper-ai"
+    else
+      bad "hermes mcp test reaper-ai"
+    fi
+  fi
 fi
 
 if tailscale_ok; then
