@@ -51,7 +51,7 @@ Personal-use remote path (Phase 17–18):
 
 ```text
 Hermes Desktop (Windows)
-  → Linux `hermes serve` on Tailscale IP :9119 (`reaper` profile only)
+  → Linux Hermes Desktop backend (`serve` if present, else `dashboard`) on Tailscale IP :9119 (`reaper` profile only)
   → stdio MCP `python -m agent.mcp`
   → Command IR over Tailscale to Windows
   → Tailscale Serve → 127.0.0.1:19847
@@ -70,7 +70,7 @@ MCP must not contain a second compiler, validator, executor, undo stack, or REAP
 | Python `clients/cli/reaper_cmd.py` | One-shot Command IR client |
 | Python `python -m agent` | Production IR CLI |
 | Python `python -m agent.mcp` | Thin stdio MCP adapter (Linux Hermes `reaper` profile) |
-| Linux `hermes -p reaper serve` | Hermes Desktop remote backend, Tailscale IP :9119 |
+| Linux `hermes -p reaper serve` or `dashboard` | Hermes Desktop remote backend, Tailscale IP :9119 |
 
 | Endpoint | Binding | Framing |
 |---|---|---|
@@ -231,7 +231,7 @@ Context is process-local. It is not persisted in the REAPER project. `last_track
 | Kind | How | REAPER |
 |---|---|---|
 | Protocol + C++ unit | `ctest --test-dir build` | No |
-| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_frontend_api.py`, `test_mcp.py`, `test_hermes_profile.py` | No |
+| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_frontend_api.py`, `test_mcp.py`, `test_hermes_profile.py`, `test_linux_deploy.py` | No |
 | E2E | `tests/e2e/*.py` or `scripts/linux/e2e.sh` | Yes, extension loaded |
 
 E2E mutates the **currently open** project and relies on undo for cleanup. Occurrence indexes (`chorus` #2) are global to that project.

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Isolated Hermes Desktop backend for the `reaper` profile.
 # Binds Tailscale (or another explicitly configured private address) only.
+#
+# Hermes CLI compatibility:
+#   prefer `hermes serve` when that subcommand exists
+#   otherwise use `hermes dashboard` (Hermes Agent v0.17.0)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -36,7 +40,7 @@ esac
 
 if [[ "$HOST" != "127.0.0.1" && "$HOST" != "::1" ]]; then
   if [[ -z "${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:-}" || -z "${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:-}" ]]; then
-    echo "Non-loopback hermes serve requires HERMES_DASHBOARD_BASIC_AUTH_USERNAME and HERMES_DASHBOARD_BASIC_AUTH_PASSWORD in the reaper profile .env." >&2
+    echo "Non-loopback Hermes Desktop backend requires HERMES_DASHBOARD_BASIC_AUTH_USERNAME and HERMES_DASHBOARD_BASIC_AUTH_PASSWORD in the reaper profile .env." >&2
     exit 1
   fi
 fi
@@ -44,9 +48,14 @@ fi
 export HERMES_HOME="${HERMES_HOME:-$HOME/.hermes/profiles/reaper}"
 cd "$ROOT"
 
-extra=()
-if hermes serve --help 2>/dev/null | grep -q -- '--isolated'; then
-  extra+=(--isolated)
+if ! build_hermes_desktop_backend_argv "$HOST" "$PORT"; then
+  echo "This Hermes CLI supports neither 'serve' nor 'dashboard'." >&2
+  exit 1
 fi
 
-exec hermes -p reaper serve --host "$HOST" --port "$PORT" "${extra[@]}"
+if [[ "${HERMES_REAPER_PRINT_COMMAND:-}" == "1" ]]; then
+  printf '%s\n' "${HERMES_DESKTOP_BACKEND_ARGV[*]}"
+  exit 0
+fi
+
+exec "${HERMES_DESKTOP_BACKEND_ARGV[@]}"

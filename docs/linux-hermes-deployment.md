@@ -5,7 +5,7 @@ Personal-use path:
 ```text
 Windows: edit in Cursor → git push
 Linux:   ./scripts/linux/deploy.sh
-Windows: Hermes Desktop → Linux hermes serve (Tailscale) → reaper profile
+Windows: Hermes Desktop → Linux hermes serve or dashboard (Tailscale) → reaper profile
          → MCP → Tailscale → Windows 127.0.0.1:19847 → C++ extension → REAPER
 ```
 
@@ -29,7 +29,8 @@ On the personal Linux server (Hermes + Tailscale already working):
 
 ```bash
 git clone <repo> ~/reaper-ai && cd ~/reaper-ai
-chmod +x scripts/linux/*.sh
+# Git already tracks executable bits. Do not chmod sourced helpers
+# (scripts/linux/common.sh, scripts/linux/env.sh).
 # Optional Ubuntu packages (python3-venv, git, curl):
 ./scripts/linux/bootstrap.sh --install-deps
 ./scripts/linux/bootstrap.sh --install-service
@@ -54,21 +55,30 @@ Files (never commit):
 - `~/.config/reaper-ai/reaper.env`
 - repo `.env` (optional; see `.env.example`)
 
-Set:
+Set in `~/.config/reaper-ai/reaper.env`:
 
 ```bash
 REAPER_HOST=<windows-tailscale-ip-or-magicdns>
 REAPER_PORT=19847
 HERMES_SERVE_HOST=<linux-tailscale-ip>   # or leave empty to use `tailscale ip -4`
 HERMES_SERVE_PORT=9119
+```
+
+Set in `~/.hermes/profiles/reaper/.env` (owned by the Hermes profile):
+
+```bash
 HERMES_DASHBOARD_BASIC_AUTH_USERNAME=reaper
 HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=<long secret>
 HERMES_DASHBOARD_BASIC_AUTH_SECRET=<long secret>
 ```
 
-Bootstrap generates Basic Auth values if they are missing. Non-loopback `hermes serve` requires them.
+Do not put empty `HERMES_DASHBOARD_BASIC_AUTH_*` placeholders in `reaper.env`. Empty values would override the profile. Bootstrap generates Basic Auth values if they are missing. Non-loopback Desktop backends require them.
 
-`hermes-reaper-serve.sh` refuses `0.0.0.0` / `::`.
+`hermes-reaper-serve.sh` refuses `0.0.0.0` / `::`. It does not assume `hermes serve` exists. If `hermes serve --help` succeeds, it uses `serve`. On Hermes Agent v0.17.0, `serve` is absent and the wrapper uses:
+
+```bash
+hermes -p reaper dashboard --host <TAILSCALE_IP> --port 9119 --no-open --isolated
+```
 
 ### systemd
 
@@ -77,7 +87,7 @@ systemctl --user enable --now hermes-reaper-desktop.service
 loginctl enable-linger "$USER"   # keep the user service after SSH logout
 ```
 
-This unit sets `HERMES_HOME=~/.hermes/profiles/reaper` and runs `hermes -p reaper serve`. It never starts or restarts `hermes-gateway*.service`.
+This unit sets `HERMES_HOME=~/.hermes/profiles/reaper` and runs `hermes-reaper-serve.sh` (Hermes `serve` or `dashboard` depending on the installed CLI). It never starts or restarts `hermes-gateway*.service`.
 
 If you already use `hermes gateway` for Telegram, leave it alone.
 
@@ -177,7 +187,7 @@ hermes -p reaper tools             # REAPER MCP listed here
 
 Windows: REAPER running, test project open, extension loaded, Tailscale Serve up.
 
-Linux: `reaper` profile, MCP, Tailscale, `hermes serve` on Tailscale IP.
+Linux: `reaper` profile, MCP, Tailscale, Hermes Desktop backend (`serve` or `dashboard`) on Tailscale IP.
 
 Then from Hermes Desktop on the `reaper` profile:
 

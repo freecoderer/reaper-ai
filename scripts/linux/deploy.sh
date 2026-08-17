@@ -104,6 +104,7 @@ fi
 echo "==> unit tests (Linux / MCP)"
 "$PYTHON_BIN" "$ROOT/tests/unit/test_mcp.py"
 "$PYTHON_BIN" "$ROOT/tests/unit/test_hermes_profile.py"
+"$PYTHON_BIN" "$ROOT/tests/unit/test_linux_deploy.py"
 "$PYTHON_BIN" "$ROOT/tests/unit/test_agent.py"
 "$PYTHON_BIN" "$ROOT/tests/unit/test_frontend_api.py"
 

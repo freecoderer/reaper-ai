@@ -24,11 +24,57 @@ warn() { echo "WARN  $*"; WARN=$((WARN + 1)); }
 echo "REAPER AI Healthcheck"
 echo
 
+hermes_version="missing"
+backend_kind="missing"
+auth_state="MISSING"
+backend_state="NOT ENABLED"
+bind_host="${HERMES_SERVE_HOST:-}"
+bind_port="${HERMES_SERVE_PORT:-9119}"
+if [[ -z "$bind_host" ]]; then
+  bind_host="$(tailscale_ipv4 || true)"
+fi
+if [[ -z "$bind_host" ]]; then
+  bind_host="unset"
+fi
+
 if need_cmd hermes; then
+  hermes_version="$(hermes_cli_version)"
+  backend_kind="$(hermes_desktop_backend_kind || true)"
   ok "Hermes installed ($(command -v hermes))"
 else
   bad "Hermes installed"
 fi
+
+auth_state="$(dashboard_auth_status || true)"
+if [[ "$auth_state" == "CONFIGURED" ]]; then
+  ok "REAPER profile dashboard auth"
+else
+  bad "REAPER profile dashboard auth"
+fi
+
+if [[ "$backend_kind" == "serve" || "$backend_kind" == "dashboard" ]]; then
+  ok "Desktop backend command ($backend_kind)"
+elif need_cmd hermes; then
+  bad "Desktop backend command (need serve or dashboard)"
+fi
+
+if systemctl --user is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+  backend_state="RUNNING"
+  ok "Desktop backend running"
+elif systemctl --user is-enabled --quiet "$SERVICE_NAME" 2>/dev/null; then
+  backend_state="STOPPED"
+  bad "Desktop backend running"
+else
+  backend_state="NOT ENABLED"
+  warn "Desktop backend not enabled"
+fi
+
+echo "Hermes CLI: $hermes_version"
+echo "Desktop backend command: $backend_kind"
+echo "REAPER profile auth: $auth_state"
+echo "Desktop backend: $backend_state"
+echo "Desktop backend bind: $bind_host:$bind_port"
+echo
 
 if [[ -d "$PROFILE_DIR" && -f "$PROFILE_DIR/config.yaml" ]]; then
   ok "reaper profile exists ($PROFILE_DIR)"

@@ -83,7 +83,6 @@ cmd /c "`"$vcvars`" && cmake -S . -B build -G `"NMake Makefiles`" -DCMAKE_BUILD_
 개인 리눅스 서버에서 Telegram Hermes와 분리된 `reaper` 프로필 + MCP:
 
 ```bash
-chmod +x scripts/linux/*.sh
 ./scripts/linux/bootstrap.sh --install-deps
 ./scripts/linux/bootstrap.sh --install-service
 # 이후 Windows에서 git push 한 뒤:
@@ -107,7 +106,6 @@ C++ Command IR는 계속 `127.0.0.1:19847`이다. Tailscale Serve만 tailnet으�
 
 ```bash
 git clone <repo> reaper-ai && cd reaper-ai
-chmod +x scripts/linux/*.sh
 ./scripts/linux/bootstrap.sh --plugin --install-deps   # Ubuntu/Debian, 최초 1회
 ./scripts/linux/bootstrap.sh --plugin --e2e            # REAPER 설치·빌드·단위 테스트·기동·e2e
 ```
@@ -138,6 +136,7 @@ python tests/unit/test_agent.py
 python tests/unit/test_frontend_api.py
 python tests/unit/test_mcp.py
 python tests/unit/test_hermes_profile.py
+python tests/unit/test_linux_deploy.py
 ```
 
 Linux:
@@ -148,6 +147,7 @@ python3 tests/unit/test_agent.py
 python3 tests/unit/test_frontend_api.py
 python3 tests/unit/test_mcp.py
 python3 tests/unit/test_hermes_profile.py
+python3 tests/unit/test_linux_deploy.py
 ```
 
 ## REAPER에서 확장 로드 확인
