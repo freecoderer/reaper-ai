@@ -1,0 +1,18 @@
+# Managed MCP server block for the isolated `reaper` Hermes profile.
+# Installed under ~/.hermes/profiles/reaper/config.yaml only.
+# Never copied into the default ~/.hermes profile.
+
+mcp_servers:
+  reaper-ai:
+    command: "python3"
+    args:
+      - "-m"
+      - "agent.mcp"
+    cwd: "${REAPER_AI_ROOT}"
+    env:
+      PYTHONPATH: "${REAPER_AI_ROOT}"
+      REAPER_HOST: "${REAPER_HOST}"
+      REAPER_PORT: "${REAPER_PORT}"
+    timeout: 180
+    connect_timeout: 30
+    enabled: true

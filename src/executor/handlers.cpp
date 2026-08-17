@@ -5,12 +5,16 @@
 #include "commands/validator.h"
 #include "music/progression.h"
 #include "music/scale.h"
+#include "plugins/capabilities.h"
 #include "production/accompaniment.h"
 #include "production/arrangement.h"
 #include "production/mixing.h"
+#include "production/sound_design.h"
+#include "production/automation.h"
 #include "protocol/json_codec.h"
 #include "protocol/messages.h"
 #include "reaper/audio.h"
+#include "reaper/automation.h"
 #include "reaper/fx.h"
 #include "reaper/items.h"
 #include "reaper/markers.h"
@@ -20,7 +24,9 @@
 #include "reaper/sends.h"
 #include "reaper/undo.h"
 #include "state/analyze.h"
+#include "state/context.h"
 #include "state/inspector.h"
+#include "state/snapshot.h"
 #include "timeline/convert.h"
 #include "timeline/reaper_map.h"
 #include "transactions/history.h"
@@ -144,6 +150,29 @@ Response handle_create_track(const Command& command) {
 
 Response handle_get_project_state(const Command& command) {
   return make_ok(command.request_id, inspect_project_state());
+}
+
+Response handle_get_project_snapshot(const Command& command) {
+  const GetProjectSnapshotParams& params = command.get_project_snapshot;
+  const int limit = params.plugin_limit.value_or(256);
+  return make_ok(command.request_id, build_project_snapshot(params.attach_analysis, limit));
+}
+
+Response handle_get_selected_context(const Command& command) {
+  nlohmann::json snapshot = build_project_snapshot(true, 48);
+  return make_ok(command.request_id, selected_project_context(snapshot));
+}
+
+Response handle_get_section_context(const Command& command) {
+  const GetSectionContextParams& params = command.get_section_context;
+  nlohmann::json snapshot = build_project_snapshot(false, 48);
+  const int occurrence = params.occurrence.value_or(-1);
+  nlohmann::json context =
+      section_project_context(snapshot, params.section_id, params.section_type, occurrence);
+  if (context.contains("section") && context["section"].is_null()) {
+    return make_error(command.request_id, kErrorSectionNotFound, "Section does not exist.");
+  }
+  return make_ok(command.request_id, std::move(context));
 }
 
 Response handle_undo(const Command& command) {
@@ -470,7 +499,8 @@ std::string transaction_undo_label(const std::string& instruction) {
 
 void collect_affected_ids(const nlohmann::json& result, std::vector<std::string>& ids) {
   static const char* keys[] = {
-      "trackId", "itemId", "sectionId", "copiedSectionId", "layerTrackId", "markerId", "regionId", "noteId"};
+      "trackId", "itemId", "sectionId", "copiedSectionId", "layerTrackId", "markerId", "regionId",
+      "noteId",  "fxId"};
   for (const char* key : keys) {
     if (result.contains(key) && result[key].is_string()) {
       ids.push_back(result[key].get<std::string>());
@@ -1750,6 +1780,905 @@ Response handle_apply_mix(const Command& command) {
   return make_ok(command.request_id, std::move(result));
 }
 
+std::vector<SoundTrackState> snapshot_sound_tracks() {
+  std::vector<SoundTrackState> rows;
+  for (const TrackInfo& track : list_tracks()) {
+    SoundTrackState row;
+    row.id = track.id;
+    row.name = track.name;
+    row.volume = track.volume;
+    for (const FxInfo& fx : list_track_fx_by_id(track.id)) {
+      SoundTrackFx item;
+      item.id = fx.id;
+      item.index = fx.index;
+      item.name = fx.name;
+      item.ident = fx.ident;
+      item.plugin_id = fx.plugin_id;
+      item.type = fx.type;
+      item.vendor = fx.vendor;
+      const PluginDescription described = describe_plugin(fx.name, fx.ident);
+      item.capabilities = described.capabilities;
+      row.fx.push_back(item);
+    }
+    rows.push_back(row);
+  }
+  return rows;
+}
+
+int ensure_sound_fx(MediaTrack* track, const SoundAction& action) {
+  if (!track) {
+    return -1;
+  }
+  if (!action.plugin_id.empty()) {
+    for (const FxInfo& fx : list_track_fx(track)) {
+      if (fx.plugin_id == action.plugin_id) {
+        return fx.index;
+      }
+    }
+  }
+  const std::string names[] = {action.short_name, action.plugin_name, action.ident};
+  for (const std::string& name : names) {
+    if (name.empty()) {
+      continue;
+    }
+    const int existing = find_track_fx_index(track, name);
+    if (existing >= 0) {
+      return existing;
+    }
+  }
+  for (const std::string& name : names) {
+    if (name.empty()) {
+      continue;
+    }
+    const int added = ensure_track_fx(track, name);
+    if (added >= 0) {
+      return added;
+    }
+  }
+  return -1;
+}
+
+int best_param_for_role(MediaTrack* track, int fx_index, const std::string& role) {
+  int best = -1;
+  int best_score = 0;
+  for (const FxParamInfo& param : list_track_fx_params(track, fx_index)) {
+    const int score = param_role_score(param.name, role);
+    if (score > best_score) {
+      best_score = score;
+      best = param.index;
+    }
+  }
+  return best;
+}
+
+const char* sound_compile_error_code(const std::string& message) {
+  if (message.find("matching") != std::string::npos) {
+    return kErrorPluginNotFound;
+  }
+  if (message.find("plugin") != std::string::npos) {
+    return kErrorCapabilityNotFound;
+  }
+  if (message.find("not found") != std::string::npos) {
+    return kErrorTrackNotFound;
+  }
+  return kErrorValidation;
+}
+
+Response handle_apply_sound(const Command& command) {
+  const ApplySoundParams& params = command.apply_sound;
+  auto intent = sound_intent_from_name(params.intent);
+  if (!intent) {
+    return make_error(command.request_id, kErrorValidation, "Unknown sound intent.");
+  }
+
+  SoundSpec spec;
+  spec.intent = *intent;
+  spec.track_id = params.track_id;
+  spec.target = params.target;
+  spec.source_track_id = params.source_track_id;
+  spec.source = params.source;
+  spec.amount = params.amount.value_or(kDefaultSoundAmount);
+  spec.plugin = params.plugin;
+
+  const std::vector<SoundTrackState> snapshot = snapshot_sound_tracks();
+  const std::vector<PluginDescription> catalog = list_installed_plugins("", kMaxInstalledPlugins);
+  SoundPlan plan;
+  if (!compile_sound(spec, snapshot, catalog, &plan)) {
+    const std::string message = plan.error.empty() ? "Could not compile sound." : plan.error;
+    return make_error(command.request_id, sound_compile_error_code(message), message);
+  }
+
+  const bool top_level = !undo_group_active();
+  const std::string label = sound_undo_label(*intent);
+  std::vector<std::string> affected_ids;
+  if (!plan.primary_track_id.empty()) {
+    affected_ids.push_back(plan.primary_track_id);
+  }
+  if (!plan.source_track_id.empty()) {
+    affected_ids.push_back(plan.source_track_id);
+  }
+
+  bool failed = false;
+  std::string fail_code = kErrorReaperApi;
+  std::string fail_message;
+  nlohmann::json actions_json = nlohmann::json::array();
+
+  {
+    UndoBlock undo(label.c_str(), UNDO_STATE_ALL);
+    for (const SoundAction& action : plan.actions) {
+      switch (action.kind) {
+        case SoundActionKind::SetVolume: {
+          auto updated = set_track_volume(action.track_id, action.volume);
+          if (!updated) {
+            failed = true;
+            fail_code = kErrorTrackNotFound;
+            fail_message = "REAPER did not set track volume.";
+          } else {
+            affected_ids.push_back(updated->id);
+            actions_json.push_back(
+                {{"kind", "set_volume"}, {"trackId", updated->id}, {"volume", updated->volume}});
+          }
+          break;
+        }
+        case SoundActionKind::EnsureFx: {
+          MediaTrack* track = find_track_by_id(action.track_id);
+          const int fx = ensure_sound_fx(track, action);
+          if (fx < 0) {
+            failed = true;
+            fail_code = kErrorPluginNotFound;
+            fail_message = "REAPER could not insert a plugin for that capability.";
+          } else {
+            auto info = inspect_track_fx(track, fx);
+            nlohmann::json row = {
+                {"kind", "ensure_fx"},
+                {"trackId", action.track_id},
+                {"fxIndex", fx},
+                {"capability", action.capability},
+                {"reuse", action.reuse},
+            };
+            if (info) {
+              row["fxId"] = info->id;
+              row["name"] = info->name;
+              row["pluginId"] = info->plugin_id;
+            }
+            actions_json.push_back(std::move(row));
+          }
+          break;
+        }
+        case SoundActionKind::BindParam: {
+          MediaTrack* track = find_track_by_id(action.track_id);
+          const int fx = ensure_sound_fx(track, action);
+          nlohmann::json row = {
+              {"kind", "bind_param"},
+              {"trackId", action.track_id},
+              {"role", action.param_role},
+              {"capability", action.capability},
+          };
+          if (fx < 0) {
+            row["skipped"] = true;
+            actions_json.push_back(std::move(row));
+            break;
+          }
+          const int param_index = best_param_for_role(track, fx, action.param_role);
+          if (param_index < 0) {
+            row["skipped"] = true;
+            row["fxIndex"] = fx;
+            actions_json.push_back(std::move(row));
+            break;
+          }
+          auto current = inspect_track_fx_param(track, fx, param_index);
+          if (!current) {
+            row["skipped"] = true;
+            actions_json.push_back(std::move(row));
+            break;
+          }
+          const double value = current->min + (current->max - current->min) * action.normalized;
+          auto updated = set_track_fx_param(track, fx, param_index, value);
+          row["fxIndex"] = fx;
+          row["paramIndex"] = param_index;
+          row["paramName"] = current->name;
+          row["value"] = updated ? updated->value : value;
+          row["skipped"] = false;
+          actions_json.push_back(std::move(row));
+          break;
+        }
+        case SoundActionKind::SetEqBand: {
+          MediaTrack* track = find_track_by_id(action.track_id);
+          int fx = ensure_track_eq(track);
+          const bool applied =
+              fx >= 0 && set_track_eq_band(track, fx, action.eq.band_type, action.eq.band_index,
+                                           action.eq.freq_hz, action.eq.gain_db, action.eq.q,
+                                           action.eq.enabled);
+          if (fx < 0) {
+            failed = true;
+            fail_message = "REAPER did not insert ReaEQ.";
+          } else {
+            actions_json.push_back({
+                {"kind", "set_eq_band"},
+                {"trackId", action.track_id},
+                {"fxIndex", fx},
+                {"applied", applied},
+                {"freqHz", action.eq.freq_hz},
+                {"gainDb", action.eq.gain_db},
+            });
+          }
+          break;
+        }
+        case SoundActionKind::CopyChain: {
+          const int copied = copy_track_fx_chain(action.source_track_id, action.track_id);
+          if (copied < 0) {
+            failed = true;
+            fail_code = kErrorTrackNotFound;
+            fail_message = "REAPER did not copy the FX chain.";
+          } else {
+            affected_ids.push_back(action.track_id);
+            actions_json.push_back({
+                {"kind", "copy_chain"},
+                {"sourceTrackId", action.source_track_id},
+                {"trackId", action.track_id},
+                {"copied", copied},
+            });
+          }
+          break;
+        }
+      }
+      if (failed) {
+        break;
+      }
+    }
+    if (!failed) {
+      refresh_reaper_ui();
+    }
+  }
+
+  if (failed) {
+    if (top_level) {
+      const char* undo_now = current_undo_label();
+      if (undo_now && label == undo_now) {
+        perform_undo();
+      }
+    }
+    return make_error(command.request_id, fail_code, fail_message);
+  }
+
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = std::string("Sound: ") + sound_intent_name(*intent);
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"apply_sound"};
+    record.affected_ids = affected_ids;
+    record_transaction(record);
+  }
+
+  nlohmann::json slots = nlohmann::json::array();
+  for (const SoundChainSlot& slot : plan.slots) {
+    slots.push_back({
+        {"pluginId", slot.plugin_id},
+        {"name", slot.name},
+        {"shortName", slot.short_name},
+        {"capability", slot.capability},
+        {"reuse", slot.reuse},
+    });
+  }
+  nlohmann::json result = {
+      {"intent", sound_intent_name(*intent)},
+      {"amount", spec.amount},
+      {"actions", std::move(actions_json)},
+      {"affectedIds", affected_ids},
+      {"fxChainPlan", {{"targetTrackId", plan.primary_track_id}, {"slots", std::move(slots)}}},
+  };
+  if (!plan.primary_track_id.empty()) {
+    result["trackId"] = plan.primary_track_id;
+    if (auto info = find_track_info(plan.primary_track_id)) {
+      result["volume"] = info->volume;
+      result["name"] = info->name;
+    }
+  }
+  if (!plan.source_track_id.empty()) {
+    result["sourceTrackId"] = plan.source_track_id;
+    result["fxChainPlan"]["sourceTrackId"] = plan.source_track_id;
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
+nlohmann::json plugin_json(const PluginDescription& plugin) {
+  return {
+      {"pluginId", plugin.plugin_id},
+      {"name", plugin.name},
+      {"shortName", plugin.short_name},
+      {"ident", plugin.ident},
+      {"vendor", plugin.vendor},
+      {"type", plugin.type},
+      {"capabilities", plugin.capabilities},
+  };
+}
+
+nlohmann::json fx_json(const FxInfo& fx) {
+  nlohmann::json row = {
+      {"id", fx.id},
+      {"fxId", fx.id},
+      {"index", fx.index},
+      {"name", fx.name},
+      {"ident", fx.ident},
+      {"pluginId", fx.plugin_id},
+      {"type", fx.type},
+      {"vendor", fx.vendor},
+      {"enabled", fx.enabled},
+  };
+  return row;
+}
+
+nlohmann::json fx_param_json(const FxParamInfo& param) {
+  return {
+      {"index", param.index},
+      {"name", param.name},
+      {"ident", param.ident},
+      {"value", param.value},
+      {"min", param.min},
+      {"max", param.max},
+      {"formatted", param.formatted},
+      {"automatable", param.automatable},
+  };
+}
+
+Response fx_slot_missing(const std::string& request_id, MediaTrack* track, const FxSlotParams&) {
+  if (!track) {
+    return make_error(request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+  return make_error(request_id, kErrorFxNotFound, "FX does not exist on that track.");
+}
+
+std::optional<FxInfo> resolve_fx_slot(MediaTrack* track, const FxSlotParams& slot) {
+  return find_track_fx(track, slot.fx_id, slot.index);
+}
+
+Response handle_get_installed_plugins(const Command& command) {
+  const int limit = command.get_installed_plugins.limit.value_or(kMaxInstalledPlugins);
+  const std::vector<PluginDescription> plugins =
+      list_installed_plugins(command.get_installed_plugins.query, limit + 1);
+  nlohmann::json rows = nlohmann::json::array();
+  const bool truncated = static_cast<int>(plugins.size()) > limit;
+  const std::size_t count = truncated ? static_cast<std::size_t>(limit) : plugins.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    rows.push_back(plugin_json(plugins[i]));
+  }
+  return make_ok(command.request_id, {
+      {"plugins", std::move(rows)},
+      {"count", static_cast<int>(count)},
+      {"truncated", truncated},
+  });
+}
+
+Response handle_get_fx_chain(const Command& command) {
+  MediaTrack* track = find_track_by_id(command.fx_slot.track_id);
+  if (!track) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+  nlohmann::json fx = nlohmann::json::array();
+  for (const FxInfo& item : list_track_fx(track)) {
+    fx.push_back(fx_json(item));
+  }
+  return make_ok(command.request_id, {
+      {"trackId", command.fx_slot.track_id},
+      {"fx", std::move(fx)},
+  });
+}
+
+Response handle_get_fx_parameters(const Command& command) {
+  MediaTrack* track = find_track_by_id(command.fx_slot.track_id);
+  auto fx = resolve_fx_slot(track, command.fx_slot);
+  if (!fx) {
+    return fx_slot_missing(command.request_id, track, command.fx_slot);
+  }
+  nlohmann::json params = nlohmann::json::array();
+  for (const FxParamInfo& param : list_track_fx_params(track, fx->index)) {
+    params.push_back(fx_param_json(param));
+  }
+  nlohmann::json result = fx_json(*fx);
+  result["trackId"] = command.fx_slot.track_id;
+  result["parameters"] = std::move(params);
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_insert_fx(const Command& command) {
+  const InsertFxParams& params = command.insert_fx;
+  if (!find_track_by_id(params.track_id)) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+  std::string add_name = params.name;
+  std::string fallback_name;
+  if (!params.ident.empty()) {
+    add_name = params.ident;
+    fallback_name = params.name;
+  } else if (!params.plugin_id.empty()) {
+    auto plugin = find_installed_plugin(params.plugin_id, "", "");
+    if (!plugin) {
+      return make_error(command.request_id, kErrorPluginNotFound, "Plugin is not installed.");
+    }
+    add_name = plugin->ident.empty() ? plugin->name : plugin->ident;
+    fallback_name = plugin->short_name.empty() ? plugin->name : plugin->short_name;
+  }
+  auto inserted = insert_track_fx(params.track_id, add_name, params.index);
+  if (!inserted && !fallback_name.empty() && fallback_name != add_name) {
+    inserted = insert_track_fx(params.track_id, fallback_name, params.index);
+  }
+  if (!inserted && !params.name.empty() && params.name != add_name && params.name != fallback_name) {
+    inserted = insert_track_fx(params.track_id, params.name, params.index);
+  }
+  if (!inserted) {
+    return make_error(command.request_id, kErrorPluginNotFound, "REAPER could not insert that FX.");
+  }
+  nlohmann::json result = fx_json(*inserted);
+  result["trackId"] = params.track_id;
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_remove_fx(const Command& command) {
+  MediaTrack* track = find_track_by_id(command.fx_slot.track_id);
+  auto fx = resolve_fx_slot(track, command.fx_slot);
+  if (!fx) {
+    return fx_slot_missing(command.request_id, track, command.fx_slot);
+  }
+  if (!remove_track_fx(command.fx_slot.track_id, fx->index)) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER did not remove the FX.");
+  }
+  return make_ok(command.request_id, {
+      {"deleted", true},
+      {"trackId", command.fx_slot.track_id},
+      {"fxId", fx->id},
+      {"index", fx->index},
+  });
+}
+
+Response handle_set_fx_enabled(const Command& command, bool enabled) {
+  MediaTrack* track = find_track_by_id(command.fx_slot.track_id);
+  auto fx = resolve_fx_slot(track, command.fx_slot);
+  if (!fx) {
+    return fx_slot_missing(command.request_id, track, command.fx_slot);
+  }
+  if (!set_track_fx_enabled(command.fx_slot.track_id, fx->index, enabled)) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER did not change FX enabled state.");
+  }
+  auto updated = inspect_track_fx(track, fx->index);
+  nlohmann::json result = fx_json(updated ? *updated : *fx);
+  result["trackId"] = command.fx_slot.track_id;
+  result["enabled"] = enabled;
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_set_fx_parameter(const Command& command) {
+  const SetFxParameterParams& params = command.set_fx_parameter;
+  MediaTrack* track = find_track_by_id(params.track_id);
+  FxSlotParams slot;
+  slot.track_id = params.track_id;
+  slot.fx_id = params.fx_id;
+  slot.index = params.index;
+  auto fx = resolve_fx_slot(track, slot);
+  if (!fx) {
+    return fx_slot_missing(command.request_id, track, slot);
+  }
+  auto current = find_track_fx_param(track, fx->index, params.param_index, params.param_name);
+  if (!current) {
+    return make_error(command.request_id, kErrorParamNotFound, "FX parameter does not exist.");
+  }
+  auto updated = set_track_fx_param(track, fx->index, current->index, *params.value);
+  if (!updated) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER did not set the FX parameter.");
+  }
+  nlohmann::json result = fx_json(*fx);
+  result["trackId"] = params.track_id;
+  result["paramIndex"] = updated->index;
+  result["paramName"] = updated->name;
+  result["value"] = updated->value;
+  result["min"] = updated->min;
+  result["max"] = updated->max;
+  result["formatted"] = updated->formatted;
+  return make_ok(command.request_id, std::move(result));
+}
+
+nlohmann::json envelope_json(const EnvelopeInfo& envelope) {
+  nlohmann::json points = nlohmann::json::array();
+  for (const EnvelopePointInfo& point : envelope.points) {
+    points.push_back({
+        {"timeSeconds", point.time_seconds},
+        {"value", point.value},
+        {"shape", envelope_shape_name(point.shape)},
+    });
+  }
+  return {
+      {"id", envelope.id},
+      {"envelopeId", envelope.id},
+      {"kind", envelope.kind},
+      {"trackId", envelope.track_id},
+      {"fxId", envelope.fx_id},
+      {"fxIndex", envelope.fx_index},
+      {"fxName", envelope.fx_name},
+      {"paramIndex", envelope.param_index},
+      {"paramName", envelope.param_name},
+      {"points", std::move(points)},
+  };
+}
+
+std::optional<double> resolve_point_seconds(const TimeSpec& spec) {
+  if (spec.start.bar.has_value()) {
+    MusicalPosition start;
+    start.bar = *spec.start.bar;
+    start.beat = spec.start.beat.value_or(1);
+    start.tick = spec.start.tick.value_or(0);
+    return project_musical_to_seconds(start);
+  }
+  if (spec.start_seconds.has_value()) {
+    return *spec.start_seconds;
+  }
+  return std::nullopt;
+}
+
+Response handle_get_automation(const Command& command) {
+  const GetAutomationParams& params = command.get_automation;
+  MediaTrack* track = find_track_by_id(params.track_id);
+  if (!track) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+
+  if (params.param_index.has_value() || !params.param_name.empty()) {
+    FxSlotParams slot;
+    slot.track_id = params.track_id;
+    slot.fx_id = params.fx_id;
+    slot.index = params.index;
+    auto fx = resolve_fx_slot(track, slot);
+    if (!fx) {
+      return fx_slot_missing(command.request_id, track, slot);
+    }
+    auto param = find_track_fx_param(track, fx->index, params.param_index, params.param_name);
+    if (!param) {
+      return make_error(command.request_id, kErrorParamNotFound, "FX parameter does not exist.");
+    }
+    auto envelope = inspect_fx_param_envelope(track, fx->index, param->index, false);
+    nlohmann::json envelopes = nlohmann::json::array();
+    if (envelope) {
+      envelopes.push_back(envelope_json(*envelope));
+    }
+    return make_ok(command.request_id, {{"trackId", params.track_id}, {"envelopes", std::move(envelopes)}});
+  }
+
+  std::vector<EnvelopeInfo> listed = list_track_fx_envelopes(track);
+  nlohmann::json envelopes = nlohmann::json::array();
+  for (const EnvelopeInfo& envelope : listed) {
+    if (!params.fx_id.empty() && envelope.fx_id != params.fx_id) {
+      continue;
+    }
+    if (params.index.has_value() && envelope.fx_index != *params.index) {
+      continue;
+    }
+    envelopes.push_back(envelope_json(envelope));
+  }
+  return make_ok(command.request_id, {{"trackId", params.track_id}, {"envelopes", std::move(envelopes)}});
+}
+
+Response handle_add_automation_point(const Command& command) {
+  const AddAutomationPointParams& params = command.add_automation_point;
+  MediaTrack* track = find_track_by_id(params.track_id);
+  if (!track) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+  FxSlotParams slot;
+  slot.track_id = params.track_id;
+  slot.fx_id = params.fx_id;
+  slot.index = params.index;
+  auto fx = resolve_fx_slot(track, slot);
+  if (!fx) {
+    return fx_slot_missing(command.request_id, track, slot);
+  }
+  auto param = find_track_fx_param(track, fx->index, params.param_index, params.param_name);
+  if (!param) {
+    return make_error(command.request_id, kErrorParamNotFound, "FX parameter does not exist.");
+  }
+  const auto time = resolve_point_seconds(params.time);
+  if (!time) {
+    return make_error(command.request_id, kErrorValidation, "add_automation_point requires a start time.");
+  }
+  const int shape = envelope_shape_from_name(params.shape).value_or(0);
+  TrackEnvelope* envelope = get_fx_param_envelope(track, fx->index, param->index, true);
+  if (!envelope) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER could not create the FX envelope.");
+  }
+
+  EnvelopePointInfo point;
+  point.time_seconds = *time;
+  point.value = *params.value;
+  point.shape = shape;
+  {
+    UndoBlock undo("AI: Add automation point", UNDO_STATE_ALL);
+    if (!replace_envelope_points(envelope, *time, *time, {point}, false)) {
+      return make_error(command.request_id, kErrorReaperApi, "REAPER did not insert the automation point.");
+    }
+    refresh_reaper_ui();
+  }
+
+  auto info = inspect_fx_param_envelope(track, fx->index, param->index, false);
+  nlohmann::json result = info ? envelope_json(*info) : nlohmann::json::object();
+  result["trackId"] = params.track_id;
+  result["timeSeconds"] = *time;
+  result["value"] = *params.value;
+  result["shape"] = envelope_shape_name(shape);
+  return make_ok(command.request_id, std::move(result));
+}
+
+bool time_spec_has_range(const TimeSpec& spec) {
+  const bool start = spec.start.bar.has_value() || spec.start_seconds.has_value();
+  const bool length = spec.length_seconds.has_value() || spec.length_beats.has_value() ||
+                      spec.length_qn.has_value() || spec.length_bars.has_value();
+  return start && length;
+}
+
+double seconds_for_bars_before(double at_seconds, double bars) {
+  const TimeSignature ts = project_time_signature_at(std::max(0.0, at_seconds));
+  const double at_qn = project_seconds_to_qn(std::max(0.0, at_seconds));
+  const double start_qn = std::max(0.0, at_qn - bars_to_qn(bars, ts));
+  return project_qn_to_seconds(start_qn);
+}
+
+double seconds_for_bars_from(double at_seconds, double bars) {
+  const TimeSignature ts = project_time_signature_at(std::max(0.0, at_seconds));
+  const double at_qn = project_seconds_to_qn(std::max(0.0, at_seconds));
+  return project_qn_to_seconds(at_qn + bars_to_qn(bars, ts));
+}
+
+Response handle_apply_effect_automation(const Command& command) {
+  const ApplyEffectAutomationParams& params = command.apply_effect_automation;
+  auto intent = automation_intent_from_name(params.intent);
+  if (!intent) {
+    return make_error(command.request_id, kErrorValidation, "Unknown effect automation intent.");
+  }
+
+  double start_seconds = 0.0;
+  double end_seconds = 0.0;
+  double hold_end = -1.0;
+
+  if (time_spec_has_range(params.time)) {
+    auto resolved = resolve_time_range(params.time);
+    if (!resolved) {
+      return make_error(command.request_id, kErrorValidation, "Could not resolve the automation time range.");
+    }
+    start_seconds = resolved->start_seconds;
+    end_seconds = resolved->start_seconds + resolved->length_seconds;
+  } else if (!params.section_id.empty() || !params.section_type.empty()) {
+    TransformSectionParams section_params;
+    section_params.section_id = params.section_id;
+    section_params.section_type = params.section_type;
+    section_params.occurrence = params.occurrence;
+    auto section = resolve_transform_section(section_params);
+    if (!section) {
+      return make_error(command.request_id, kErrorSectionNotFound, "Section does not exist.");
+    }
+    if (*intent == AutomationIntent::OnlyInSection) {
+      start_seconds = section->start_seconds;
+      end_seconds = section->end_seconds;
+    } else if (*intent == AutomationIntent::RiseFeedback) {
+      const double bars = params.bars.value_or(kDefaultFeedbackBars);
+      start_seconds = seconds_for_bars_before(section->end_seconds, bars);
+      end_seconds = section->end_seconds;
+      if (end_seconds <= start_seconds + 1e-4) {
+        start_seconds = section->start_seconds;
+        end_seconds = section->end_seconds;
+      }
+    } else {
+      const double bars = params.bars.value_or(kDefaultAutomationLeadBars);
+      start_seconds = seconds_for_bars_before(section->start_seconds, bars);
+      end_seconds = section->start_seconds;
+      hold_end = section->end_seconds;
+      if (end_seconds <= start_seconds + 1e-4) {
+        start_seconds = section->start_seconds;
+        end_seconds = std::min(section->end_seconds, seconds_for_bars_from(section->start_seconds, bars));
+        hold_end = section->end_seconds;
+      }
+    }
+  } else if (*intent == AutomationIntent::RiseFeedback && params.bars.has_value()) {
+    const double bars = *params.bars;
+    end_seconds = project_length_seconds();
+    start_seconds = seconds_for_bars_before(end_seconds, bars);
+    if (end_seconds <= start_seconds + 1e-4) {
+      start_seconds = 0.0;
+      end_seconds = seconds_for_bars_from(0.0, bars);
+    }
+  } else {
+    return make_error(command.request_id, kErrorValidation, "Could not resolve the automation time range.");
+  }
+
+  if (end_seconds <= start_seconds) {
+    return make_error(command.request_id, kErrorValidation, "Automation range end must be after start.");
+  }
+
+  AutomationSpec spec;
+  spec.intent = *intent;
+  spec.track_id = params.track_id;
+  spec.target = params.target;
+  spec.plugin = params.plugin;
+  spec.fx_id = params.fx_id;
+  spec.amount = params.amount.value_or(kDefaultAutomationAmount);
+  spec.start_seconds = start_seconds;
+  spec.end_seconds = end_seconds;
+  spec.hold_end_seconds = hold_end;
+  spec.replace = params.policy != "overlay";
+
+  const std::vector<SoundTrackState> snapshot = snapshot_sound_tracks();
+  const std::vector<PluginDescription> catalog = list_installed_plugins("", kMaxInstalledPlugins);
+  AutomationPlan plan;
+  if (!compile_automation(spec, snapshot, catalog, &plan)) {
+    const std::string message = plan.error.empty() ? "Could not compile effect automation." : plan.error;
+    return make_error(command.request_id, sound_compile_error_code(message), message);
+  }
+
+  const bool top_level = !undo_group_active();
+  const std::string label = automation_undo_label(*intent);
+  std::vector<std::string> affected_ids{plan.track_id};
+
+  MediaTrack* track = find_track_by_id(plan.track_id);
+  if (!track) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+
+  SoundAction plugin_action;
+  plugin_action.track_id = plan.track_id;
+  plugin_action.plugin_id = plan.plugin_id;
+  plugin_action.plugin_name = plan.plugin_name;
+  plugin_action.short_name = plan.short_name;
+  plugin_action.ident = plan.ident;
+
+  nlohmann::json actions_json = nlohmann::json::array();
+  bool failed = false;
+  std::string fail_code = kErrorReaperApi;
+  std::string fail_message;
+  nlohmann::json envelope_result;
+
+  {
+    UndoBlock undo(label.c_str(), UNDO_STATE_ALL);
+    const int fx = ensure_sound_fx(track, plugin_action);
+    if (fx < 0) {
+      failed = true;
+      fail_code = kErrorPluginNotFound;
+      fail_message = "REAPER could not insert a plugin for that capability.";
+    } else {
+      auto fx_info = inspect_track_fx(track, fx);
+      actions_json.push_back({
+          {"kind", "ensure_fx"},
+          {"trackId", plan.track_id},
+          {"fxIndex", fx},
+          {"fxId", fx_info ? fx_info->id : ""},
+          {"capability", plan.capability},
+          {"reuse", plan.reuse},
+      });
+      const int param_index = best_param_for_role(track, fx, plan.param_role);
+      if (param_index < 0) {
+        failed = true;
+        fail_code = kErrorParamNotFound;
+        fail_message = "No automatable parameter matched that effect role.";
+      } else {
+        auto current = inspect_track_fx_param(track, fx, param_index);
+        if (!current) {
+          failed = true;
+          fail_code = kErrorParamNotFound;
+          fail_message = "FX parameter does not exist.";
+        } else {
+          TrackEnvelope* envelope = get_fx_param_envelope(track, fx, param_index, true);
+          if (!envelope) {
+            failed = true;
+            fail_message = "REAPER could not create the FX envelope.";
+          } else {
+            const double span = current->max - current->min;
+            double current_norm = 0.0;
+            if (std::isfinite(span) && std::fabs(span) > 1e-12) {
+              current_norm = (current->value - current->min) / span;
+            }
+            current_norm = std::min(1.0, std::max(0.0, current_norm));
+            double target_norm = 0.0;
+            for (const AutomationPointSpec& spec_point : plan.points) {
+              if (!spec_point.from_current) {
+                target_norm = std::max(target_norm, spec_point.normalized);
+              }
+            }
+            std::vector<EnvelopePointInfo> points;
+            for (const AutomationPointSpec& spec_point : plan.points) {
+              EnvelopePointInfo point;
+              point.time_seconds = spec_point.time_seconds;
+              point.value = spec_point.normalized;
+              point.shape = 0;
+              if (spec_point.from_current) {
+                double start_norm = current_norm;
+                if (start_norm >= target_norm - 0.05) {
+                  start_norm = std::max(0.0, target_norm - 0.35);
+                }
+                point.value = start_norm;
+              }
+              points.push_back(point);
+            }
+            const double write_end = hold_end > end_seconds ? hold_end : end_seconds;
+            if (!replace_envelope_points(envelope, start_seconds, write_end, points, plan.replace)) {
+              failed = true;
+              fail_message = "REAPER did not write automation points.";
+            } else {
+              auto info = inspect_fx_param_envelope(track, fx, param_index, false);
+              if (info) {
+                envelope_result = envelope_json(*info);
+              }
+              nlohmann::json written = nlohmann::json::array();
+              for (const EnvelopePointInfo& point : points) {
+                written.push_back({
+                    {"timeSeconds", point.time_seconds},
+                    {"value", point.value},
+                    {"shape", "linear"},
+                });
+              }
+              actions_json.push_back({
+                  {"kind", "automate_param"},
+                  {"trackId", plan.track_id},
+                  {"fxIndex", fx},
+                  {"paramIndex", param_index},
+                  {"paramName", current->name},
+                  {"role", plan.param_role},
+                  {"points", std::move(written)},
+              });
+            }
+          }
+        }
+      }
+    }
+    if (!failed) {
+      refresh_reaper_ui();
+    }
+  }
+
+  if (failed) {
+    if (top_level) {
+      const char* undo_now = current_undo_label();
+      if (undo_now && label == undo_now) {
+        perform_undo();
+      }
+    }
+    return make_error(command.request_id, fail_code, fail_message);
+  }
+
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = std::string("Effect automation: ") + automation_intent_name(*intent);
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"apply_effect_automation"};
+    record.affected_ids = affected_ids;
+    record_transaction(record);
+  }
+
+  nlohmann::json result = {
+      {"intent", automation_intent_name(*intent)},
+      {"trackId", plan.track_id},
+      {"amount", spec.amount},
+      {"startSeconds", start_seconds},
+      {"endSeconds", end_seconds},
+      {"capability", plan.capability},
+      {"paramRole", plan.param_role},
+      {"policy", plan.replace ? "replace" : "overlay"},
+      {"actions", std::move(actions_json)},
+      {"affectedIds", affected_ids},
+      {"automationPlan",
+       {{"targetTrackId", plan.track_id},
+        {"capability", plan.capability},
+        {"paramRole", plan.param_role},
+        {"startSeconds", start_seconds},
+        {"endSeconds", end_seconds}}},
+  };
+  if (hold_end > end_seconds) {
+    result["holdEndSeconds"] = hold_end;
+  }
+  if (!envelope_result.is_null() && !envelope_result.empty()) {
+    result["envelope"] = envelope_result;
+    result["envelopeId"] = envelope_result.value("id", "");
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
 }  // namespace
 
 
@@ -1761,6 +2690,12 @@ Response execute_command(const Command& command) {
       return handle_create_track(command);
     case CommandType::GetProjectState:
       return handle_get_project_state(command);
+    case CommandType::GetProjectSnapshot:
+      return handle_get_project_snapshot(command);
+    case CommandType::GetSelectedContext:
+      return handle_get_selected_context(command);
+    case CommandType::GetSectionContext:
+      return handle_get_section_context(command);
     case CommandType::Undo:
       return handle_undo(command);
     case CommandType::Redo:
@@ -1821,6 +2756,30 @@ Response execute_command(const Command& command) {
       return handle_transform_section(command);
     case CommandType::ApplyMix:
       return handle_apply_mix(command);
+    case CommandType::ApplySound:
+      return handle_apply_sound(command);
+    case CommandType::GetInstalledPlugins:
+      return handle_get_installed_plugins(command);
+    case CommandType::GetFxChain:
+      return handle_get_fx_chain(command);
+    case CommandType::GetFxParameters:
+      return handle_get_fx_parameters(command);
+    case CommandType::InsertFx:
+      return handle_insert_fx(command);
+    case CommandType::RemoveFx:
+      return handle_remove_fx(command);
+    case CommandType::EnableFx:
+      return handle_set_fx_enabled(command, true);
+    case CommandType::DisableFx:
+      return handle_set_fx_enabled(command, false);
+    case CommandType::SetFxParameter:
+      return handle_set_fx_parameter(command);
+    case CommandType::GetAutomation:
+      return handle_get_automation(command);
+    case CommandType::AddAutomationPoint:
+      return handle_add_automation_point(command);
+    case CommandType::ApplyEffectAutomation:
+      return handle_apply_effect_automation(command);
   }
   return make_error(command.request_id, kErrorUnknownCommand, "Unknown command type.");
 }

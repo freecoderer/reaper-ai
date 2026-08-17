@@ -89,6 +89,15 @@ std::string dummy_id_for_ref_field(const std::string& field) {
   if (field == "sectionId") {
     return "section_placeholder";
   }
+  if (field == "fxId") {
+    return "fx_placeholder";
+  }
+  if (field == "pluginId") {
+    return "plugin_0000000000000001";
+  }
+  if (field == "envelopeId") {
+    return "env_placeholder_p0";
+  }
   return "track_placeholder";
 }
 

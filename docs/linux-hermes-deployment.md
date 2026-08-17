@@ -1,0 +1,190 @@
+# Linux Hermes + Windows REAPER (private Tailscale)
+
+Personal-use path:
+
+```text
+Windows: edit in Cursor → git push
+Linux:   ./scripts/linux/deploy.sh
+Windows: Hermes Desktop → Linux hermes serve (Tailscale) → reaper profile
+         → MCP → Tailscale → Windows 127.0.0.1:19847 → C++ extension → REAPER
+```
+
+This does **not** replace the existing Hermes Telegram / Todoist / Obsidian setup. That remains the default profile at `~/.hermes`. REAPER uses an isolated profile named `reaper` at `~/.hermes/profiles/reaper`.
+
+Do not run `hermes profile use reaper`. That would steal the sticky default and can send Telegram traffic to the wrong agent. Always use `hermes -p reaper …`.
+
+Do not clone the default profile (`--clone` / `--clone-all`). Cloning copies Telegram tokens and skills.
+
+## Architecture rules
+
+- MCP is a thin adapter: Hermes → `python -m agent.mcp` → existing Command IR → C++ extension.
+- The C++ Command IR socket stays **localhost-only** (`127.0.0.1:19847`) on Windows.
+- Linux never talks to REAPER APIs and never performs realtime mutations locally.
+- Remote connectivity is Tailscale (or another private network). Not Funnel. Not the public Internet.
+- `REAPER_HOST` is required on Linux. There is no localhost default in `agent/mcp/reaper_client.py`.
+
+## One-time Linux setup
+
+On the personal Linux server (Hermes + Tailscale already working):
+
+```bash
+git clone <repo> ~/reaper-ai && cd ~/reaper-ai
+chmod +x scripts/linux/*.sh
+# Optional Ubuntu packages (python3-venv, git, curl):
+./scripts/linux/bootstrap.sh --install-deps
+./scripts/linux/bootstrap.sh --install-service
+```
+
+Default `bootstrap.sh` configures the isolated `reaper` profile, a repo `.venv`, MCP, and a **user** systemd unit `hermes-reaper-desktop.service`. It does not build the C++ plugin and does not start Linux REAPER.
+
+Linux REAPER plugin development is separate:
+
+```bash
+./scripts/linux/bootstrap.sh --plugin
+./scripts/linux/bootstrap.sh --plugin --e2e
+```
+
+`--plugin` does not modify Hermes.
+
+### After bootstrap, edit secrets locally
+
+Files (never commit):
+
+- `~/.hermes/profiles/reaper/.env`
+- `~/.config/reaper-ai/reaper.env`
+- repo `.env` (optional; see `.env.example`)
+
+Set:
+
+```bash
+REAPER_HOST=<windows-tailscale-ip-or-magicdns>
+REAPER_PORT=19847
+HERMES_SERVE_HOST=<linux-tailscale-ip>   # or leave empty to use `tailscale ip -4`
+HERMES_SERVE_PORT=9119
+HERMES_DASHBOARD_BASIC_AUTH_USERNAME=reaper
+HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=<long secret>
+HERMES_DASHBOARD_BASIC_AUTH_SECRET=<long secret>
+```
+
+Bootstrap generates Basic Auth values if they are missing. Non-loopback `hermes serve` requires them.
+
+`hermes-reaper-serve.sh` refuses `0.0.0.0` / `::`.
+
+### systemd
+
+```bash
+systemctl --user enable --now hermes-reaper-desktop.service
+loginctl enable-linger "$USER"   # keep the user service after SSH logout
+```
+
+This unit sets `HERMES_HOME=~/.hermes/profiles/reaper` and runs `hermes -p reaper serve`. It never starts or restarts `hermes-gateway*.service`.
+
+If you already use `hermes gateway` for Telegram, leave it alone.
+
+## Normal deploy (after Windows git push)
+
+```bash
+cd ~/reaper-ai
+./scripts/linux/deploy.sh
+```
+
+Deploy:
+
+1. Refuses unexpected dirty tracked files
+2. `git fetch` / `git pull --ff-only`
+3. Prints old/new SHA
+4. Updates `.venv` only when `requirements.txt` changes
+5. Runs Linux/MCP unit tests (not Windows REAPER e2e)
+6. Refreshes only managed MCP/SOUL fences in the `reaper` profile
+7. Restarts `hermes-reaper-desktop.service` if it is enabled/active
+8. Never restarts the Telegram gateway
+9. Runs `healthcheck.sh`
+10. Succeeds even if Windows REAPER is offline (prints `WINDOWS REAPER ENDPOINT: OFFLINE`)
+
+Preserve user-owned `reaper` profile `.env`. Add `# reaper-ai-user-soul` at the top of `SOUL.md` to stop managed SOUL updates.
+
+## Healthcheck
+
+```bash
+./scripts/linux/healthcheck.sh
+```
+
+Exit codes: `0` all green including Windows REAPER, `2` Linux OK but Windows offline, `1` local failure.
+
+## Windows Tailscale bridge
+
+Keep the extension on `127.0.0.1:19847`. On the music PC (PowerShell):
+
+```powershell
+# dry-run
+.\scripts\windows\setup_reaper_remote.ps1 -ExplainFirewall
+# configure Tailscale Serve (tailnet only, not Funnel)
+.\scripts\windows\setup_reaper_remote.ps1 -Apply
+.\scripts\windows\test_reaper_remote.ps1
+```
+
+Preferred forwarder:
+
+```text
+tailscale serve --bg --tcp 19847 tcp://127.0.0.1:19847
+```
+
+Do **not** run `tailscale funnel`. Funnel is public.
+
+`netsh portproxy` is a fallback (`-UsePortProxy`). It may need a firewall rule; the script will not add one unless you pass `-AllowFirewall` after reading `-ExplainFirewall`.
+
+## Hermes Desktop (Windows)
+
+1. Open REAPER and the target `.RPP`.
+2. Confirm `scripts/windows/test_reaper_remote.ps1` passes.
+3. Open Hermes Desktop.
+4. Add a remote backend: `http://<linux-tailscale-ip>:9119`
+5. Sign in with the reaper profile Basic Auth credentials.
+6. Select the `reaper` profile (not the Telegram default).
+
+Then:
+
+- "Check whether REAPER is connected."
+- "Analyze the current project."
+- "What key and chords are being used?"
+- "Make the guitar slightly more distant."
+- "Undo that."
+
+Read-only questions must use snapshot/context tools only. If REAPER is unreachable, the agent should say so rather than invent tracks.
+
+## MCP tools (small surface)
+
+Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
+
+Action: `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+
+Stdio server: `python -m agent.mcp` with `PYTHONPATH` = repo root.
+
+## Prove Telegram isolation
+
+After deploy:
+
+```bash
+sha256sum ~/.hermes/config.yaml    # unchanged vs pre-deploy
+# Telegram gateway still running; do not restart it from deploy.sh
+hermes -p reaper tools             # REAPER MCP listed here
+# default profile still has Todoist/Obsidian, not reaper-ai
+```
+
+`healthcheck.sh` fails if the default `~/.hermes/config.yaml` contains `agent.mcp`.
+
+## Distributed acceptance (manual)
+
+Windows: REAPER running, test project open, extension loaded, Tailscale Serve up.
+
+Linux: `reaper` profile, MCP, Tailscale, `hermes serve` on Tailscale IP.
+
+Then from Hermes Desktop on the `reaper` profile:
+
+1. `get_project_snapshot` returns the real track list.
+2. Repeat the snapshot; undo labels / tracks are unchanged.
+3. One safe mix mutation (for example pan/volume via `apply_mix`).
+4. Snapshot shows the change.
+5. `undo` restores the previous snapshot.
+
+Phase 0–16 tests remain the Windows/Linux REAPER e2e suite (`tests/e2e/*.py`, including `test_snapshot.py` and `test_mcp.py`).

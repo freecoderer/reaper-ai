@@ -115,6 +115,33 @@ std::optional<RegionInfo> match_region(const nlohmann::json& record) {
   return std::nullopt;
 }
 
+nlohmann::json live_section_store(const nlohmann::json& store) {
+  nlohmann::json kept = nlohmann::json::array();
+  std::vector<std::string> used_regions;
+  for (const nlohmann::json& record : store) {
+    if (!record.is_object() || !record.contains("id") || !record["id"].is_string()) {
+      continue;
+    }
+    auto region = match_region(record);
+    if (!region) {
+      continue;
+    }
+    bool duplicate = false;
+    for (const std::string& used : used_regions) {
+      if (used == region->id) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) {
+      continue;
+    }
+    used_regions.push_back(region->id);
+    kept.push_back(record);
+  }
+  return kept;
+}
+
 SectionInfo from_region(
     const std::string& section_id, const std::string& type, const RegionInfo& region) {
   SectionInfo info;
@@ -158,10 +185,7 @@ nlohmann::json section_inspector_json(const SectionInfo& section) {
 
 std::vector<SectionInfo> list_sections() {
   std::vector<SectionInfo> sections;
-  for (const nlohmann::json& record : load_section_store()) {
-    if (!record.is_object() || !record.contains("id") || !record["id"].is_string()) {
-      continue;
-    }
+  for (const nlohmann::json& record : live_section_store(load_section_store())) {
     auto region = match_region(record);
     if (!region) {
       continue;
@@ -197,7 +221,7 @@ std::optional<SectionInfo> create_section(
   }
 
   const std::string section_id = std::string("section_") + make_uuid();
-  nlohmann::json store = load_section_store();
+  nlohmann::json store = live_section_store(load_section_store());
   store.push_back({
       {"id", section_id},
       {"name", name},
@@ -233,7 +257,7 @@ bool delete_section(const std::string& section_id) {
   if (auto region = match_region(found)) {
     delete_region(region->id);
   }
-  return save_section_store(kept);
+  return save_section_store(live_section_store(kept));
 }
 
 }  // namespace rpos

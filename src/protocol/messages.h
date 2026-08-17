@@ -28,6 +28,10 @@ inline constexpr const char* kErrorNoSource = "NO_SOURCE";
 inline constexpr const char* kErrorEmptyItem = "EMPTY_ITEM";
 inline constexpr const char* kErrorAudioRead = "AUDIO_READ_ERROR";
 inline constexpr const char* kErrorFileNotFound = "FILE_NOT_FOUND";
+inline constexpr const char* kErrorFxNotFound = "FX_NOT_FOUND";
+inline constexpr const char* kErrorPluginNotFound = "PLUGIN_NOT_FOUND";
+inline constexpr const char* kErrorParamNotFound = "PARAM_NOT_FOUND";
+inline constexpr const char* kErrorCapabilityNotFound = "CAPABILITY_NOT_FOUND";
 
 struct ErrorInfo {
   std::string code;

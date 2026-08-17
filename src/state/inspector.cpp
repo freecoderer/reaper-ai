@@ -1,6 +1,7 @@
 #include "state/inspector.h"
 
 #include "reaper/fx.h"
+#include "reaper/automation.h"
 #include "reaper/items.h"
 #include "reaper/markers.h"
 #include "reaper/midi.h"
@@ -93,7 +94,16 @@ nlohmann::json inspect_project_state() {
     }
     nlohmann::json fx = nlohmann::json::array();
     for (const FxInfo& item : list_track_fx_by_id(track.id)) {
-      fx.push_back({{"index", item.index}, {"name", item.name}, {"enabled", item.enabled}});
+      fx.push_back({
+          {"id", item.id},
+          {"index", item.index},
+          {"name", item.name},
+          {"ident", item.ident},
+          {"pluginId", item.plugin_id},
+          {"type", item.type},
+          {"vendor", item.vendor},
+          {"enabled", item.enabled},
+      });
     }
     nlohmann::json sends = nlohmann::json::array();
     for (const SendInfo& send : list_track_sends_by_id(track.id)) {
@@ -104,6 +114,27 @@ nlohmann::json inspect_project_state() {
           {"volume", send.volume},
           {"pan", send.pan},
           {"mute", send.mute},
+      });
+    }
+    nlohmann::json automation = nlohmann::json::array();
+    for (const EnvelopeInfo& envelope : list_track_fx_envelopes_by_id(track.id)) {
+      nlohmann::json points = nlohmann::json::array();
+      for (const EnvelopePointInfo& point : envelope.points) {
+        points.push_back({
+            {"timeSeconds", point.time_seconds},
+            {"value", point.value},
+            {"shape", envelope_shape_name(point.shape)},
+        });
+      }
+      automation.push_back({
+          {"id", envelope.id},
+          {"kind", envelope.kind},
+          {"fxId", envelope.fx_id},
+          {"fxIndex", envelope.fx_index},
+          {"fxName", envelope.fx_name},
+          {"paramIndex", envelope.param_index},
+          {"paramName", envelope.param_name},
+          {"points", std::move(points)},
       });
     }
     tracks.push_back({
@@ -117,6 +148,7 @@ nlohmann::json inspect_project_state() {
         {"items", std::move(items)},
         {"fx", std::move(fx)},
         {"sends", std::move(sends)},
+        {"automation", std::move(automation)},
     });
   }
 
@@ -135,6 +167,25 @@ nlohmann::json inspect_project_state() {
     sections.push_back(section_inspector_json(section));
   }
 
+  nlohmann::json selection_track_ids = nlohmann::json::array();
+  nlohmann::json selection_item_ids = nlohmann::json::array();
+  for (const TrackInfo& track : list_selected_tracks()) {
+    selection_track_ids.push_back(track.id);
+  }
+  for (const ItemInfo& item : list_selected_items()) {
+    selection_item_ids.push_back(item.id);
+  }
+  nlohmann::json selection = {
+      {"trackIds", std::move(selection_track_ids)},
+      {"itemIds", std::move(selection_item_ids)},
+  };
+  if (auto item = first_selected_item()) {
+    selection["primaryItemId"] = item->id;
+    selection["primaryTrackId"] = item->track_id;
+  } else if (!selection["trackIds"].empty()) {
+    selection["primaryTrackId"] = selection["trackIds"].front();
+  }
+
   const TransportInfo transport = inspect_transport();
   return {
       {"tempo", bpm},
@@ -144,6 +195,7 @@ nlohmann::json inspect_project_state() {
        {{"playing", transport.playing},
         {"paused", transport.paused},
         {"recording", transport.recording}}},
+      {"selection", std::move(selection)},
       {"tracks", std::move(tracks)},
       {"markers", std::move(markers)},
       {"regions", std::move(regions)},

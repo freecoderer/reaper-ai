@@ -65,8 +65,8 @@ def main() -> int:
 
     with ReaperClient() as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.12.0":
-            fail("extension version should be 0.12.0", ping)
+        if ping.get("version") != "0.16.0":
+            fail("extension version should be 0.16.0", ping)
 
         require(client.request("stop"), "stop")
         baseline = require(client.request("get_project_state"), "baseline")

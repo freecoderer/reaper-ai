@@ -51,6 +51,13 @@ std::string make_item_id(MediaItem* item) {
   return format_guid_id("item_", guid);
 }
 
+std::string make_fx_id(MediaTrack* track, int fx_index) {
+  if (!track || fx_index < 0 || !TrackFX_GetFXGUID) {
+    return {};
+  }
+  return format_guid_id("fx_", TrackFX_GetFXGUID(track, fx_index));
+}
+
 std::string make_marker_id(int displayed_index) {
   return "marker_" + std::to_string(displayed_index);
 }

@@ -70,6 +70,36 @@ const char* command_type_name(CommandType type) {
       return "transform_section";
     case CommandType::ApplyMix:
       return "apply_mix";
+    case CommandType::GetInstalledPlugins:
+      return "get_installed_plugins";
+    case CommandType::GetFxChain:
+      return "get_fx_chain";
+    case CommandType::GetFxParameters:
+      return "get_fx_parameters";
+    case CommandType::InsertFx:
+      return "insert_fx";
+    case CommandType::RemoveFx:
+      return "remove_fx";
+    case CommandType::EnableFx:
+      return "enable_fx";
+    case CommandType::DisableFx:
+      return "disable_fx";
+    case CommandType::SetFxParameter:
+      return "set_fx_parameter";
+    case CommandType::ApplySound:
+      return "apply_sound";
+    case CommandType::GetAutomation:
+      return "get_automation";
+    case CommandType::AddAutomationPoint:
+      return "add_automation_point";
+    case CommandType::ApplyEffectAutomation:
+      return "apply_effect_automation";
+    case CommandType::GetProjectSnapshot:
+      return "get_project_snapshot";
+    case CommandType::GetSelectedContext:
+      return "get_selected_context";
+    case CommandType::GetSectionContext:
+      return "get_section_context";
   }
   return "unknown";
 }
@@ -173,6 +203,51 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   }
   if (name == "apply_mix") {
     return CommandType::ApplyMix;
+  }
+  if (name == "get_installed_plugins") {
+    return CommandType::GetInstalledPlugins;
+  }
+  if (name == "get_fx_chain") {
+    return CommandType::GetFxChain;
+  }
+  if (name == "get_fx_parameters") {
+    return CommandType::GetFxParameters;
+  }
+  if (name == "insert_fx") {
+    return CommandType::InsertFx;
+  }
+  if (name == "remove_fx") {
+    return CommandType::RemoveFx;
+  }
+  if (name == "enable_fx") {
+    return CommandType::EnableFx;
+  }
+  if (name == "disable_fx") {
+    return CommandType::DisableFx;
+  }
+  if (name == "set_fx_parameter") {
+    return CommandType::SetFxParameter;
+  }
+  if (name == "apply_sound") {
+    return CommandType::ApplySound;
+  }
+  if (name == "get_automation") {
+    return CommandType::GetAutomation;
+  }
+  if (name == "add_automation_point") {
+    return CommandType::AddAutomationPoint;
+  }
+  if (name == "apply_effect_automation") {
+    return CommandType::ApplyEffectAutomation;
+  }
+  if (name == "get_project_snapshot") {
+    return CommandType::GetProjectSnapshot;
+  }
+  if (name == "get_selected_context") {
+    return CommandType::GetSelectedContext;
+  }
+  if (name == "get_section_context") {
+    return CommandType::GetSectionContext;
   }
   return std::nullopt;
 }

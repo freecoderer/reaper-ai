@@ -1,5 +1,7 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
+**Current implementation (version 0.16.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), and Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile) are complete. The current milestone is Phase 19 — Personal AI Advisor. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16.
+
 ## 0. Project Definition
 
 This project is not just an AI assistant that can click buttons in REAPER.
@@ -215,11 +217,83 @@ Support:
 - redo
 - history
 - variations
-- snapshots / versions later
+- snapshots / versions later (Phase 21)
+
+## 1.7 Personal-use-first
+
+This repository is **PERSONAL-USE-FIRST**.
+
+The primary near-term goal is to build a highly capable personal AI music-production system on top of REAPER as early as possible.
+
+That does **not** mean building a proprietary LLM agent runtime first. For personal use, external high-capability agents (Codex, Hermes, and similar MCP clients) should initially provide:
+
+- conversation
+- LLM reasoning
+- agent loop
+- tool selection
+- model access
+
+This repository should own:
+
+- deterministic REAPER control
+- Project State / Project Snapshot
+- MIDI / music understanding
+- audio analysis
+- production operations
+- FX / automation
+- validation
+- transactions / undo
+- verification
+
+Do not bind the core architecture to MCP or to any single LLM provider.
+
+## 1.8 Priority chain
+
+Work toward personal usefulness in this order:
+
+```text
+CONTROL
+→ UNDERSTAND
+→ CONNECT
+→ ADVISE
+→ ACT
+→ VERIFY
+→ PRODUCE
+→ EXTEND DSP
+```
+
+Meaning:
+
+- **CONTROL** — deterministic REAPER mutation (Phases 0–16)
+- **UNDERSTAND** — canonical Project Snapshot / Context (Phase 17)
+- **CONNECT** — thin MCP adapter over the existing backend (Phase 18)
+- **ADVISE** — read-only personal AI advisor via external agents (Phase 19)
+- **ACT** — explicit Apply of a production plan (Phase 20)
+- **VERIFY** — before/after snapshot comparison and undo (Phases 20–21)
+- **PRODUCE** — render, mix analysis, mastering (Phases 22–23)
+- **EXTEND DSP** — DSP Graph, generated JSFX, audio-reactive effects (Phases 24–26)
+
+## 1.9 One execution architecture
+
+MCP is a **thin adapter** over the existing backend. It must not create a second REAPER execution architecture.
+
+MCP tools and any future custom API-based LLM agent must reuse the same path:
+
+```text
+Production IR
+→ Command IR
+→ Validator
+→ Executor
+→ REAPER C++ Extension
+```
+
+The in-repo `agent/` package (Phase 7 / 12) is a Production IR compiler and local chat loop. Keep it. Do not grow it into a competing high-capability agent runtime before MCP exists. If a custom GPT / Claude / other API agent is added later, it must call the same Production / Project services as the MCP adapter.
 
 ---
 
 # 2. Target Architecture
+
+The production stack below is owned by this repository. The "Conversational Agent" box may be an **external** MCP client (Codex / Hermes / similar) or the in-repo Production IR compiler. It must not become a second REAPER execution path.
 
 ```text
 ┌────────────────────────────────────────────────────────────┐
@@ -333,6 +407,34 @@ Support:
                              └──────────────► Agent
 ```
 
+Personal-use-first near-term runtime (external reasoning, owned execution):
+
+```text
+Codex / Hermes / similar agent
+        ↓
+       MCP          ← thin adapter only (Phase 18)
+        ↓
+Production / Project Services
+        ↓
+Production IR / Command IR
+        ↓
+C++ REAPER Extension
+        ↓
+REAPER
+```
+
+A custom GPT / Claude / etc. API-based agent may be added later. If added, it must reuse the same backend:
+
+```text
+Custom Agent
+      ↓
+Production / Project Services
+      ↑
+MCP Adapter
+```
+
+MCP and a future custom agent are two clients of the same services. Neither may talk to raw REAPER APIs, emit executable C++ / JSFX, or skip Validator → Executor.
+
 ---
 
 # 3. Major Subsystems
@@ -433,6 +535,15 @@ Example:
 ```
 
 The first inspector milestone may return only tracks. FX chain, parameter, send, and automation export are required before sound-design execution, not before the first create-track slice.
+
+Phase 17 must reuse this inspector and the existing analysis / plugin / section / FX / transaction modules rather than inventing a parallel project tree.
+
+Prefer two representations where useful:
+
+1. Full deterministic **ProjectSnapshot** — complete structured state for verification, diff, and restore.
+2. Compact LLM-oriented **ProjectContext** — selected / section-scoped summary for external agents.
+
+Do not send unnecessarily huge raw data (full MIDI dumps, raw audio, every FX parameter on every track) to LLM clients by default.
 
 ---
 
@@ -1259,7 +1370,7 @@ This is a Sound Design subsystem, not a Mixing feature and not a replacement for
 
 Mixing still balances a mix. Existing-plugin Sound Design still prefers installed VST/VST3/CLAP/JSFX. Custom Effect Synthesis is used when the user wants a **new** effect, or when installed plugins cannot express the requested behavior.
 
-Do not implement this engine in early milestones. The first create-track control slice does not depend on it.
+Do not implement this engine in early milestones (it is Phases 24–26). The first create-track control slice does not depend on it.
 
 ## 12.1 Layer separation
 
@@ -1952,7 +2063,7 @@ Possible local transports:
 
 Choose the simplest reliable implementation.
 
-MCP is not required initially.
+MCP is not the foundation and is not required for Phases 0–16. It is introduced in Phase 18 as a thin adapter after Project Snapshot exists.
 
 ---
 
@@ -1969,16 +2080,63 @@ Custom UI
 MCP Client
       │
       ▼
-Agent / Adapter Layer
+Thin MCP Adapter
       │
       ▼
-Stable Production Command Protocol
+Production / Project Services
       │
       ▼
-REAPER C++ Core
+Production IR / Command IR
+      │
+      ▼
+Validator → Executor → REAPER C++ Core
 ```
 
 If a particular agent framework changes, the REAPER core should remain reusable.
+
+## 23.1 External agent strategy (personal-use-first)
+
+For the personal-use-first stage:
+
+```text
+Codex / Hermes / similar agent
+        ↓
+       MCP
+        ↓
+Production / Project Services
+        ↓
+Production IR / Command IR
+        ↓
+C++ REAPER Extension
+        ↓
+REAPER
+```
+
+External agents initially own conversation, LLM reasoning, the agent loop, tool selection, and model access.
+
+This repository owns deterministic REAPER control, snapshot / context, MIDI and audio understanding, production operations, FX / automation, validation, transactions / undo, and verification.
+
+A custom GPT / Claude / etc. API-based agent may be added later. If added, it must reuse the same backend:
+
+```text
+Custom Agent
+      ↓
+Production / Project Services
+      ↑
+MCP Adapter
+```
+
+Do not bind the core architecture to MCP or to any single LLM provider.
+
+## 23.2 What MCP must not do
+
+- Duplicate C++ REAPER control logic.
+- Create a second command compiler, validator, executor, or undo stack.
+- Send huge raw project dumps to the LLM when a compact ProjectContext would do.
+- Mutate REAPER from advisor/read tools.
+- Skip Production IR → Command IR → Validator → Executor.
+
+MCP tools wrap existing services (`get_project_state` / snapshot, `analyze_source`, `apply_mix`, `apply_sound`, accompaniment, arrangement, undo/redo, and later effect automation). They do not reimplement them.
 
 ---
 
@@ -2059,6 +2217,8 @@ reaper-production-os/
 ├── frontend/
 │   └── app/
 │
+├── mcp/                      # Phase 18 thin adapter only; no C++ REAPER logic
+│
 ├── tests/
 │   ├── unit/
 │   ├── integration/
@@ -2069,6 +2229,8 @@ reaper-production-os/
 ```
 
 This is a target architecture, not an instruction to create every directory immediately.
+
+Phase 17 snapshot/context belongs with existing `src/state/` plus analysis/production modules, not a second project tree. Phase 18 `mcp/` must call Production / Project services; it must not contain a parallel executor.
 
 ---
 
@@ -2109,6 +2271,7 @@ Potentially use for:
 
 - frontend
 - local agent service
+- thin MCP adapter (Phase 18)
 - protocol clients
 - orchestration where appropriate
 
@@ -2237,6 +2400,51 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 ---
 
 # 29. Development Phases
+
+**Status as of version 0.16.0 (PERSONAL-USE-FIRST):**
+
+| Phase | Name | Status |
+| --- | --- | --- |
+| 0–16 | Extension through Effect Automation | **complete** — do not modify or rewrite |
+| Checkpoint | Freeze Phase 0–16 | **complete** — `docs/architecture.md`, `docs/debt.md` |
+| 17 | Project Snapshot / Context Engine | **complete** (0.16.0) |
+| 18 | Thin MCP Adapter + Linux Hermes remote | **complete** (0.16.0) |
+| 19 | Personal AI Advisor | **current milestone** |
+| 20 | Advice → Apply → Verify → Undo | future |
+| 21 | Snapshot History / Version Comparison | future |
+| 22 | Render + Mix Analysis | future (was old Phase 17) |
+| 23 | Mastering MVP | future (was old Phase 18) |
+| 24 | DSP Graph IR + Validation | future (was old Phase 20) |
+| 25 | JSFX Custom Effect Synthesis | future (was old Phase 21) |
+| 26 | Audio-Reactive Generated Effects | future (was old Phase 22) |
+
+Near-term priority chain:
+
+```text
+CONTROL → UNDERSTAND → CONNECT → ADVISE → ACT → VERIFY → PRODUCE → EXTEND DSP
+```
+
+Roadmap revision: the former Phase 19 (Conversational Production OS) is not deleted. It is split across Phases 17–21. Custom DSP is deferred until personal control, understanding, connection, advice, apply, and verify exist. Do not build a proprietary LLM agent runtime before that path exists.
+
+Old → new phase mapping:
+
+| Old | New |
+| --- | --- |
+| Phase 16 Effect Automation | Phase 16 (**complete** in 0.15.0) |
+| Phase 17 Render + Mix Analysis | Phase 22 |
+| Phase 18 Mastering MVP | Phase 23 |
+| Phase 19 Conversational Production OS | split into Phases 17–21 (not deleted) |
+| Phase 20 DSP Graph IR + Validation | Phase 24 |
+| Phase 21 JSFX Custom Effect Synthesis MVP | Phase 25 |
+| Phase 22 Audio-Reactive Generated Effects | Phase 26 |
+| (not a numbered phase) MCP / additional adapters at the end of the old priority list | Phase 18 Thin MCP Adapter |
+| — | Phase 17 Project Snapshot / Context Engine (new) |
+| — | Phase 19 Personal AI Advisor (new; from old Phase 19 read-only work) |
+| — | Phase 20 Advice → Apply → Verify → Undo (new; from old Phase 19 mutations) |
+| — | Phase 21 Snapshot History / Version Comparison (new; from old Phase 19 version examples) |
+| — | Architectural Checkpoint after Phase 16 (new, not a product phase) |
+
+---
 
 ## Phase 0 — Extension Bootstrap
 
@@ -2698,6 +2906,8 @@ Acceptance: see First Sound Design Acceptance Test.
 
 ## Phase 16 — Effect Automation
 
+**Status:** complete (version 0.15.0).
+
 Section- and timeline-aware FX automation.
 
 ```text
@@ -2717,9 +2927,258 @@ Create or reuse a reverb on a guitar track
 → undo restores previous automation
 ```
 
+Complete this phase according to the existing design in §10.4. Do not start Phase 17 until the architectural checkpoint below is done.
+
 ---
 
-## Phase 17 — Render + Mix Analysis
+## Architectural Checkpoint — Freeze Phase 0–16
+
+Not a new product phase. Required after Phase 16 is complete and **before** Phase 17.
+
+At this checkpoint:
+
+1. Freeze working Phase 0–16 behavior. Do not rewrite completed phases.
+2. Run all existing tests (unit, protocol, e2e).
+3. Document the current architecture (target location: `docs/architecture.md`).
+4. Identify technical debt. Record it; do not "clean it up" as a hidden rewrite.
+5. Ensure Project Snapshot can reuse existing inspector / analysis modules (`get_project_state`, `analyze_source`, plugin registry, FX/sends, sections, transaction history).
+6. Ensure MCP can be implemented only as an adapter over Production / Project services → Production IR → Command IR → Validator → Executor → C++ extension.
+7. Do not refactor working systems solely because external projects use another architecture.
+
+**Status (2026-08-17):** complete.
+
+- Architecture: `docs/architecture.md`
+- Debt (recorded, not rewritten): `docs/debt.md`
+- Tests run: C++ `ctest` 9/9, `tests/unit/test_agent.py`, `tests/unit/test_frontend_api.py`, all 15 `tests/e2e/*.py` against REAPER extension 0.15.0
+- Snapshot reuse: `get_project_state` remains the inspector export; compose with `analyze_source`, plugin registry, FX/sends, sections, automation, `get_history`. Do not add a second REAPER state tree.
+- MCP: adapter-only over Production / Project services → Production IR → Command IR → Validator → Executor. Implemented later in 0.16.0 as `agent/mcp/` (Phase 18); still not a second execution stack.
+
+---
+
+## Phase 17 — Project Snapshot / Context Engine
+
+**Status:** complete (version 0.16.0).
+
+Create a canonical structured representation of the current REAPER project.
+
+This is the UNDERSTAND milestone. It aggregates existing systems rather than replacing them:
+
+- project metadata
+- tempo / meter
+- tracks
+- items
+- selection
+- MIDI
+- harmony / key / chord context
+- sections
+- FX chains
+- plugin capabilities
+- sends / routing
+- automation
+- source analysis
+- arrangement state
+- mix state
+- transaction context
+
+Prefer two representations where useful:
+
+1. Full deterministic **ProjectSnapshot** — for verification, diff, restore, and tests.
+2. Compact LLM-oriented **ProjectContext** — for MCP / advisor clients.
+
+Do not send unnecessarily huge raw data to LLM clients. Full note lists, raw audio, and every parameter on every plugin belong in the snapshot (or on-demand sub-queries), not in the default LLM context.
+
+`get_project_state` remains the inspector export. Phase 17 composes it with analysis, registry, selection, and transaction context. Do not create a second REAPER state tree.
+
+Acceptance:
+
+```text
+get_project_snapshot returns a deterministic structured snapshot
+→ get_selected_context / get_section_context return compact ProjectContext
+→ MIDI/audio analysis already implemented can be attached without re-running a parallel engine
+→ snapshot does not require MCP
+```
+
+This phase is read-side. MCP lives in Phase 18 and only consumes this snapshot; it does not replace it.
+
+---
+
+## Phase 18 — Thin MCP Adapter
+
+**Status:** complete (version 0.16.0). Isolated Hermes profile `reaper`, Linux `deploy.sh`, Windows Tailscale bridge: `docs/linux-hermes-deployment.md`.
+
+Expose the existing backend to external agents.
+
+MCP is CONNECT, not a new production engine. Do not duplicate C++ control logic inside the MCP layer.
+
+Initial MCP capabilities should focus on high-value tools:
+
+READ:
+
+- `get_project_snapshot`
+- `get_selected_context`
+- `get_section_context`
+- `analyze_selected_midi`
+- `analyze_selected_audio`
+
+ACTION:
+
+- `apply_mix`
+- `apply_sound`
+- `apply_effect_automation`
+- `create_accompaniment`
+- `apply_arrangement`
+- `undo` / `redo`
+
+Action tools must compile through the same path:
+
+```text
+Production IR
+→ Command IR
+→ Validator
+→ Executor
+→ REAPER C++ Extension
+```
+
+`apply_arrangement` wraps existing arrangement Production IR (`IncreaseSectionEnergy`, `AddLayer`, … / `transform_section`, …). `apply_effect_automation` wraps Phase 16. `analyze_selected_*` wraps existing `analyze_source`. They are adapter names, not a second command set.
+
+Acceptance:
+
+```text
+An MCP client can read compact project context
+→ call an existing production operation
+→ mutation is visible in get_project_snapshot
+→ undo restores previous state
+→ no MCP-only REAPER API path exists
+```
+
+---
+
+## Phase 19 — Personal AI Advisor
+
+Use Codex / Hermes / other capable MCP clients as the initial reasoning layer.
+
+This is ADVISE. Support read-only workflows such as:
+
+```text
+"Analyze this project."
+"What key is this?"
+"What chords are being played?"
+"Why does the chorus feel weak?"
+"What are the three biggest production problems?"
+"Review this from a producer perspective."
+"Review this from a mix engineer perspective."
+```
+
+Former Phase 19 conversational examples that are diagnosis, not mutation, live here. Examples that mutate wait for Phase 20. Version comparison ("that mix was better before") waits for Phase 21. Custom DSP examples wait for Phases 25–26.
+
+Advisor mode must not mutate REAPER unless the user explicitly requests an action.
+
+Advice should distinguish:
+
+```text
+FACT
+INFERENCE
+SUGGESTION
+```
+
+and preserve confidence where appropriate. Uncertain analysis must not be presented as fact.
+
+The in-repo `agent/` loop remains a Production IR compiler. Do not replace it with a proprietary multi-model agent runtime in this phase.
+
+Acceptance:
+
+```text
+Advisor reads snapshot / selected context / analysis
+→ returns structured advice with FACT / INFERENCE / SUGGESTION
+→ REAPER project is unchanged
+→ asking "what key is this?" does not insert MIDI or FX
+```
+
+---
+
+## Phase 20 — Advice → Apply → Verify → Undo
+
+Support:
+
+```text
+User question
+→ Snapshot
+→ Advice
+→ Proposed Production Plan
+→ explicit Apply
+→ Production IR
+→ Command IR
+→ transaction
+→ REAPER mutation
+→ new Snapshot
+→ before/after verification
+→ undo
+```
+
+Advice and Apply must remain separate operations. An advisor response is not permission to mutate.
+
+This is where former Phase 19 action examples belong once the user explicitly applies them:
+
+```text
+"The bass is too busy only in the verse."
+"Keep the arrangement but make the chorus wider."
+"Use the guitar groove but make the drums more syncopated."
+"Make this guitar dreamy and distant."
+```
+
+Phrase-local FX ("Only add delay to the last word of the vocal") still depends on analysis that can mark that phrase.
+
+Acceptance:
+
+```text
+Advice proposes a production plan
+→ project is still unchanged
+→ explicit Apply executes through Production IR → Command IR → transaction
+→ new snapshot differs in the intended ways
+→ verification reports before/after
+→ one undo restores the pre-apply snapshot
+```
+
+---
+
+## Phase 21 — Snapshot History / Version Comparison
+
+Support persistent project snapshots / logical versions.
+
+This is not Phase 5 command-history / undo, and it is not Git. Do not attempt full Git semantics unless necessary.
+
+Enable workflows such as:
+
+- compare before and after an AI operation
+- compare recent versions
+- restore previous logical state
+- ask which version has better balance
+- retain AI/user notes associated with snapshots
+
+Former Phase 19 examples that belong here:
+
+```text
+"That mix was better before the last change."
+"Give me three versions."
+"I like B. Use that."
+```
+
+Acceptance:
+
+```text
+Store snapshot A
+→ apply an operation
+→ store snapshot B
+→ diff A vs B is inspectable
+→ restore A returns the project to that logical state
+→ notes on A/B survive
+```
+
+---
+
+## Phase 22 — Render + Mix Analysis
+
+Moved from old Phase 17. Preserve the previous requirements.
 
 Implement a render/analyze loop.
 
@@ -2730,6 +3189,7 @@ Analyze:
 - spectral balance
 - stereo
 - dynamics
+- before/after evaluation
 
 Acceptance:
 
@@ -2739,9 +3199,13 @@ Acceptance:
 
 can be evaluated after rendering.
 
+This is the PRODUCE analysis milestone. See also §13–§14.
+
 ---
 
-## Phase 18 — Mastering MVP
+## Phase 23 — Mastering MVP
+
+Moved from old Phase 18. Preserve the existing workflow.
 
 User:
 
@@ -2764,29 +3228,15 @@ Do not aim for universal mastering intelligence initially.
 
 Focus on deterministic measurable targets.
 
----
-
-## Phase 19 — Conversational Production OS
-
-Expand context and cross-domain reasoning.
-
-Examples:
-
-```text
-"The bass is too busy only in the verse."
-"Keep the arrangement but make the chorus wider."
-"That mix was better before the last change."
-"Give me three versions."
-"Use the guitar groove but make the drums more syncopated."
-"Make this guitar dreamy and distant."
-"Only add delay to the last word of the vocal."
-"Create a dark unstable tape delay."
-"Whenever the kick hits, make the guitar temporarily darker."
-```
+Acceptance: see First Mastering Acceptance Test.
 
 ---
 
-## Phase 20 — DSP Graph IR + Validation
+## Phase 24 — DSP Graph IR + Validation
+
+Moved from old Phase 20.
+
+The graph must be deterministic and validated before code generation.
 
 Offline. No REAPER insert yet.
 
@@ -2798,27 +3248,61 @@ Offline. No REAPER insert yet.
 
 Acceptance: invalid graphs are rejected without emitting JSFX.
 
+See §12. This is EXTEND DSP, not an early personal-use blocker.
+
 ---
 
-## Phase 21 — JSFX Custom Effect Synthesis MVP
+## Phase 25 — JSFX Custom Effect Synthesis
+
+Moved from old Phase 21.
+
+Example:
+
+```text
+"Create a dark unstable tape delay."
+```
+
+Pipeline:
+
+```text
+Natural language
+→ Sound Design Intent
+→ DSP Graph
+→ validation
+→ JSFX generation
+→ load into REAPER
+→ expose parameters
+→ verify
+```
 
 Deterministic compiler: DSP Graph → namespaced JSFX → InsertGeneratedFX.
 
 Macros exposed as automatable sliders. Conversation can `SetEffectMacro`.
 
-Acceptance: see First Custom DSP Acceptance Test.
-
 The LLM still outputs a graph, never raw JSFX.
+
+Acceptance: see First Custom DSP Acceptance Test.
 
 ---
 
-## Phase 22 — Audio-Reactive Generated Effects
+## Phase 26 — Audio-Reactive Generated Effects
+
+Moved from old Phase 22.
+
+Examples:
+
+- "Darken the guitar briefly whenever the kick hits."
+- envelope followers
+- modulation sources
+- sidechain-driven generated DSP
+- context-aware effects
 
 Sidechain / control-signal graphs plus REAPER routing.
 
 Acceptance: see First Audio-Reactive DSP Acceptance Test.
 
 ---
+
 
 # 30. MVP Definition
 
@@ -2881,6 +3365,24 @@ A later custom-DSP MVP should extend it with:
 ```
 
 That custom-DSP MVP is also not part of the first create-track milestone.
+
+## Personal-use near-term MVP
+
+The personal-use-first MVP is not mastering and not generated JSFX.
+
+It is a highly capable personal production loop on REAPER, with external agents for reasoning:
+
+```text
+Reliable deterministic REAPER control (Phases 0–16)
++ canonical ProjectSnapshot / compact ProjectContext
++ thin MCP adapter
++ external high-capability advisor (read-only)
++ explicit Apply → Production IR → Command IR → transaction
++ before/after verification
++ undo
+```
+
+Advice and Apply remain separate operations. A custom in-repo LLM agent runtime is not required for this MVP. Codex / Hermes / similar MCP clients provide conversation, reasoning, tool selection, and model access.
 
 ---
 
@@ -3010,7 +3512,7 @@ A later multi-role variant of this test requests `{ roles: [drums, bass] }` from
 
 # 34. First Sound Design Acceptance Test
 
-This is a future milestone. It is not part of the first create-track control slice.
+This is the Phase 15 acceptance test. The create-track control slice does not include it.
 
 ```text
 1. Project contains a guitar track with audio.
@@ -3051,7 +3553,7 @@ Named-plugin and ordered-chain variants, also future:
 
 # 35. First Custom DSP Acceptance Test
 
-This is a future milestone. It is not part of the first create-track control slice.
+This is a future milestone (Phase 25). It is not part of the first create-track control slice.
 
 ```text
 User:
@@ -3075,7 +3577,7 @@ User:
 
 # 36. First Audio-Reactive DSP Acceptance Test
 
-This is a future milestone. It is not part of the first create-track control slice.
+This is a future milestone (Phase 26). It is not part of the first create-track control slice.
 
 ```text
 User:
@@ -3093,6 +3595,8 @@ User:
 ---
 
 # 37. First Mastering Acceptance Test
+
+This is a future milestone (Phase 23).
 
 ```text
 1. Render the current mix.
@@ -3130,6 +3634,11 @@ Do not prioritize:
 - multi-user collaboration
 - multi-agent framework
 - MCP-first architecture
+- a second REAPER execution architecture inside MCP
+- a proprietary LLM agent runtime / tool-calling loop that duplicates Codex or Hermes before MCP exists
+- binding the core to MCP or to any single LLM provider
+- refactoring working Phase 0–16 systems solely because an external project uses another architecture
+- Git-like snapshot semantics as a prerequisite for version comparison
 - training a music generation model
 - full audio source separation
 - automated mastering perfection
@@ -3139,11 +3648,13 @@ Do not prioritize:
 - custom waveform editor
 - LLM-authored executable C++ or JSFX as the normal effect-creation path
 
+MCP as a **thin adapter** (Phase 18) is in scope after Project Snapshot. MCP as the foundation is not.
+
 Inspecting the plugins actually installed in this REAPER, and tagging them with capabilities, is in scope later. Scraping or hand-maintaining every commercial plugin on earth is not an early goal.
 
 Natural-language → hard-coded vendor parameter tables are not an acceptable runtime design, even later.
 
-Custom effect synthesis is in the long-term architecture. The first implementation of it must go through DSP Graph IR + validation + a JSFX compiler. Direct "LLM writes plugin source and we run it" is never in scope.
+Custom effect synthesis is in the long-term architecture (Phases 24–26). The first implementation of it must go through DSP Graph IR + validation + a JSFX compiler. Direct "LLM writes plugin source and we run it" is never in scope.
 
 These can be added later if justified.
 
@@ -3154,6 +3665,7 @@ These can be added later if justified.
 Work in this order:
 
 ```text
+CONTROL (Phases 0–16; complete)
 REAPER Extension
 ↓
 Deterministic API Wrapper
@@ -3198,22 +3710,38 @@ Plugin Registry / FX Inspection
 ↓
 Sound Design / Effects Engine
 ↓
-Effect Automation
+Effect Automation                  ← complete (0.15.0)
 ↓
-Custom DSP Graph + Validation
+Architectural Checkpoint           ← complete (docs/architecture.md, docs/debt.md)
 ↓
-JSFX Generated Effects
+UNDERSTAND
+Project Snapshot / Context Engine  ← Phase 17 complete (0.16.0)
 ↓
-Audio-Reactive Generated FX
+CONNECT
+Thin MCP Adapter                   ← Phase 18 complete (0.16.0)
 ↓
-Render / Analysis Loop
+ADVISE
+Personal AI Advisor                ← Phase 19 current
 ↓
-Mastering
+ACT + VERIFY
+Advice → Apply → Verify → Undo     ← Phase 20
 ↓
-Advanced Audio Understanding
+Snapshot History / Version Compare ← Phase 21
 ↓
-MCP / Additional Agent Adapters
+PRODUCE
+Render / Mix Analysis              ← Phase 22
+↓
+Mastering MVP                      ← Phase 23
+↓
+EXTEND DSP
+DSP Graph IR + Validation          ← Phase 24
+↓
+JSFX Custom Effect Synthesis       ← Phase 25
+↓
+Audio-Reactive Generated FX        ← Phase 26
 ```
+
+The architectural checkpoint is complete. Phase 17–18 are complete. Do not jump to mastering or generated DSP before advisor apply/verify exists.
 
 ---
 
@@ -3226,7 +3754,7 @@ When working on this repository:
 3. Do not let the LLM generate arbitrary runtime C++ for REAPER control.
 4. Keep REAPER-specific code isolated.
 5. Prefer structured commands and typed data.
-6. Do not add MCP until the base protocol works.
+6. Do not add MCP until Phase 16 is complete, the architectural checkpoint is done, and Project Snapshot (Phase 17) can feed it. MCP is a thin adapter only; never a second REAPER execution architecture.
 7. Do not build advanced composition before the basic control path works.
 8. Do not build the full frontend before command/state plumbing is reliable.
 9. Verify every REAPER mutation through project inspection where practical.
@@ -3234,51 +3762,32 @@ When working on this repository:
 11. Prefer simple, testable modules over large abstraction hierarchies.
 12. Do not prematurely optimize.
 13. Keep audio analysis modular so implementations can change later.
-14. Keep LLM provider choice replaceable.
+14. Keep LLM provider choice replaceable. Do not bind the core to MCP or to any single LLM provider.
 15. Document important architectural decisions.
 16. Every milestone must have an executable acceptance test.
 17. Do not map natural-language sound descriptions directly to hard-coded plugin parameters. Compile through Sound / Effect Intent, then an Effect Planner, then Command IR.
 18. Do not implement the Sound Design engine, Plugin Registry, effect automation, or custom DSP generation before the deterministic create-track control path is reliable.
 19. The LLM must not emit executable DSP. It may emit a DSP Graph IR. A deterministic compiler produces JSFX or later backends.
+20. This project is PERSONAL-USE-FIRST. Do not build a proprietary LLM agent runtime prematurely. External high-capability agents provide conversation, reasoning, tool selection, and model access.
+21. MCP tools and any future custom API agent must reuse Production IR → Command IR → Validator → Executor → C++ extension.
+22. Advice and Apply are separate operations. Advisor/read tools must not mutate REAPER.
+23. Do not modify or rewrite completed Phase 0–16. Do not refactor working systems solely because external projects use another architecture.
+24. Freeze Phase 0–16 at the architectural checkpoint before starting Phase 17.
 
 ---
 
 # 41. Current Session Goal
 
-For the first implementation session, do not attempt the full roadmap.
+**Version:** 0.16.0  
+**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18  
+**Current milestone:** Phase 19 — Personal AI Advisor  
+**Project mode:** PERSONAL-USE-FIRST
 
-Focus on:
+Do not attempt the full roadmap. Do not implement advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
 
-```text
-Milestone A
-REAPER C++ extension loads successfully.
+Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
-Milestone B
-External structured command can create a track.
-
-Milestone C
-Project Inspector can retrieve that track.
-
-Milestone D
-Undo can restore the previous state.
-```
-
-Before implementing significant code:
-
-1. Inspect the existing repository.
-2. Report what already exists.
-3. Identify missing REAPER extension scaffolding.
-4. Propose the minimal architecture for Milestones A–D.
-5. List the exact files to create or modify.
-6. Identify dependencies.
-7. Explain the thread/execution model.
-8. Define Request / Response schemas.
-9. Define the first acceptance test.
-10. Then implement incrementally.
-
-Do not implement MCP, frontend, audio analysis, music generation, mixing, mastering, sound design, plugin registry, effect automation, or custom DSP / JSFX generation in the first milestone.
-
-Those are part of the architecture and roadmap, but not the first coding task.
+Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 
 ---
 

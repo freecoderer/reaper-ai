@@ -30,6 +30,7 @@ bool delete_track(const std::string& track_id);
 std::optional<TrackInfo> set_track_volume(const std::string& track_id, double volume);
 std::optional<TrackInfo> set_track_pan(const std::string& track_id, double pan);
 std::vector<TrackInfo> list_tracks();
+std::vector<TrackInfo> list_selected_tracks();
 std::optional<TrackInfo> inspect_track_at(int index);
 std::optional<TrackInfo> find_track_info(const std::string& track_id);
 MediaTrack* find_track_by_id(const std::string& track_id, int* index_out = nullptr);

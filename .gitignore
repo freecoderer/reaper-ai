@@ -23,6 +23,12 @@ cmake-build-*/
 .vscode/
 __pycache__/
 *.pyc
+.venv/
+.env
+.env.*
+!.env.example
+hermes/reaper/.env
+*.log
 node_modules/
 frontend/app/dist/
 .DS_Store

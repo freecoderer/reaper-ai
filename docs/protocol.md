@@ -1,6 +1,9 @@
-# Command protocol (Phase 13 mixing MVP)
+# Command protocol (Phase 16 effect automation)
 
 External clients talk to the REAPER extension over **TCP `127.0.0.1:19847`**.
+The C++ server binds loopback only. A Linux MCP adapter must set `REAPER_HOST` /
+`REAPER_PORT` and reach this port over a private Tailscale forwarder, not by
+rebinding the extension to a public interface.
 Each request and response is one UTF-8 JSON object terminated by a newline (NDJSON).
 Maximum message size is 1 MiB. The socket is bound to loopback only.
 
@@ -61,7 +64,7 @@ Result:
 {
   "ok": true,
   "extension": "reaper_production_os",
-  "version": "0.12.0"
+  "version": "0.16.0"
 }
 ```
 
@@ -181,7 +184,18 @@ Result:
           ]
         }
       ],
-      "fx": [],
+      "fx": [
+        {
+          "id": "fx_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+          "index": 0,
+          "name": "VST: ReaEQ (Cockos)",
+          "ident": "vst:reaeq.dll",
+          "pluginId": "plugin_xxxxxxxxxxxxxxxx",
+          "type": "vst",
+          "vendor": "Cockos",
+          "enabled": true
+        }
+      ],
       "sends": []
     }
   ],
@@ -220,6 +234,65 @@ Result:
 ```
 
 Item ids are media-item GUIDs (`item_...`). Marker and region ids use REAPER displayed indexes (`marker_1`, `region_1`). Section ids are stable (`section_<uuid>`) and currently map to a region. `lengthSeconds` is the project length. Item `type` is `midi`, `audio`, or `empty`. MIDI items include `notes`. Musical positions are 1-based `bar` / `beat` and 0-based `tick` at 960 PPQ per quarter note. `startQn` is quarter notes from project start.
+
+### `get_project_snapshot`
+
+Read-only ProjectSnapshot. Composes `get_project_state` with metadata, selection, installed plugins, transaction history, undo labels, mix/arrangement summaries, optional source analysis, and a compact `context` (`ProjectContext`). Does **not** open an undo block. Repeating the command must not change undo history or project state.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `attachAnalysis` | bool | optional, default `true`. Analyze the selected or first resolvable item. |
+| `pluginLimit` | int | optional, 1–4096, default 256 |
+
+Result includes inspector fields plus:
+
+```json
+{
+  "kind": "ProjectSnapshot",
+  "readOnly": true,
+  "project": {
+    "extension": "reaper_production_os",
+    "extensionVersion": "0.16.0"
+  },
+  "selection": {
+    "trackIds": [],
+    "itemIds": [],
+    "primaryItemId": "item_...",
+    "primaryTrackId": "track_..."
+  },
+  "plugins": [],
+  "history": { "transactions": [] },
+  "undo": {
+    "canUndo": true,
+    "undoLabel": "AI: Set track volume",
+    "canRedo": false,
+    "redoLabel": ""
+  },
+  "mix": { "tracks": [] },
+  "arrangement": { "layerTracks": [] },
+  "context": { "kind": "ProjectContext", "readOnly": true }
+}
+```
+
+Compact `context` strips full MIDI `notes` (keeps `noteCount`), caps listed plugins, and keeps only recent history rows. Full notes remain on snapshot tracks / `get_midi_notes`.
+
+### `get_selected_context`
+
+Parameters: none. Read-only compact `SelectedContext` for the current selection. Empty selection returns `emptySelection: true` with compact project context.
+
+### `get_section_context`
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `sectionId` | string | `section_...` identifier, or |
+| `sectionType` | string | known section type |
+| `occurrence` | int | optional, `-1` last or `1–32` |
+
+One of `sectionId` / `sectionType` is required. Missing section → `SECTION_NOT_FOUND`. Read-only.
 
 ### `create_marker`
 
@@ -619,9 +692,200 @@ Parameters:
 
 Missing target → `TRACK_NOT_FOUND` or `VALIDATION_ERROR`. One undo block restores the whole mix (`AI: Mix move backward`, …). Main-thread timeout is 20s.
 
-`get_project_state` tracks include `fx` (`index`, `name`, `enabled`) and `sends` (`index`, `destTrackId`, `destName`, `volume`, `pan`, `mute`) so mix results can be verified. This is not the Phase 14 plugin registry.
+`get_project_state` tracks include `fx` (`id`, `index`, `name`, `ident`, `pluginId`, `type`, `vendor`, `enabled`), `sends` (`index`, `destTrackId`, `destName`, `volume`, `pan`, `mute`), and `automation` (`id`, `kind`, `fxId`, `paramIndex`, `paramName`, `points`) so mix, FX, and envelope results can be verified. Full parameter dumps use `get_fx_parameters`. Full envelopes for one slot use `get_automation`.
 
 Result includes `intent`, `trackId`, `volume`, `pan`, `actions`, `affectedIds`, and `busTrackId` when a reverb bus is used.
+
+### `apply_sound`
+
+Compiles a high-level sound / effect intent into an FX chain plan. The planner picks installed plugins **by capability** (prefer FX already on the track, then Cockos / Rea*). It does not map English adjectives onto a hard-coded vendor parameter table.
+
+`intent` values:
+
+| intent | effect |
+|---|---|
+| `make_dreamier` | ensure on-track reverb (wet/decay), optional delay, optional darkening EQ |
+| `move_backward` | lower track volume and ensure on-track reverb (not a mix send) |
+| `increase_reverb` | ensure on-track reverb and raise wet/decay |
+| `increase_distortion` | ensure a distortion-capable FX and bind drive |
+| `create_telephone_effect` | ensure EQ/filter and band-pass ~400 Hz–3.4 kHz when ReaEQ is chosen |
+| `copy_fx_chain` | copy every FX from `sourceTrackId` / `source` onto the target track |
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `intent` | string | required; one of the values above |
+| `trackId` | string | optional `track_...` |
+| `target` | string | optional track name or role. Required with `trackId` omitted |
+| `sourceTrackId` / `source` | string | source track for `copy_fx_chain` |
+| `amount` | number | optional, 0.01–1.0, default 0.6 |
+| `plugin` | string | optional name / ident / pluginId constraint on the picker |
+
+Missing target → `TRACK_NOT_FOUND` or `VALIDATION_ERROR`. No plugin for the needed capability → `CAPABILITY_NOT_FOUND`. Constraint that matches nothing → `PLUGIN_NOT_FOUND`. Bound parameters search wet/mix, decay/size, drive/dist at execute time and are skipped if the plugin has no matching knob. One undo block restores the whole change (`AI: Sound dreamier`, …). Main-thread timeout is 20s.
+
+Result includes `intent`, `trackId`, `fxChainPlan` (`targetTrackId`, `slots` with `pluginId` / `capability` / `reuse`), `actions`, and `affectedIds`.
+
+### `get_installed_plugins`
+
+Enumerates FX installed in this REAPER. Capability tags are a small stock/keyword map (ReaEQ, ReaComp, ReaVerbate, …), not a universal plugin encyclopedia.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `query` | string | optional, 1–256 bytes. Case-insensitive match on name / ident / vendor / type / capability / pluginId |
+| `limit` | integer | optional, 1–4096, default 4096 |
+
+Result:
+
+```json
+{
+  "plugins": [
+    {
+      "pluginId": "plugin_xxxxxxxxxxxxxxxx",
+      "name": "VST: ReaEQ (Cockos)",
+      "shortName": "ReaEQ",
+      "ident": "vst:reaeq.dll",
+      "vendor": "Cockos",
+      "type": "vst",
+      "capabilities": ["eq", "filtering", "tone_shaping", "masking_reduction"]
+    }
+  ],
+  "count": 1,
+  "truncated": false
+}
+```
+
+`pluginId` is a stable hash of `ident` (or `name` if ident is empty). `type` is `vst`, `vst3`, `js`, `au`, `clap`, `lv2`, `dx`, `builtin`, `video`, `container`, or `unknown`. Main-thread timeout is 20s.
+
+### `get_fx_chain`
+
+Parameters: `{ "trackId": "track_..." }`
+
+Result: `{ "trackId": "...", "fx": [ { "id", "fxId", "index", "name", "ident", "pluginId", "type", "vendor", "enabled" } ] }`
+
+Missing track → `TRACK_NOT_FOUND`.
+
+### `get_fx_parameters`
+
+Parameters: `{ "trackId": "track_...", "fxId": "fx_..." }` or `{ "trackId": "...", "index": 0 }`
+
+One of `fxId` or `index` is required. Missing FX → `FX_NOT_FOUND`.
+
+Result includes the FX object plus `parameters`: `{ "index", "name", "ident", "value", "min", "max", "formatted", "automatable" }`. `value` is the plugin-native range from REAPER, not a 0–1 abstraction.
+
+### `insert_fx`
+
+Inserts an installed FX on a track. Prefers `ident`, then `pluginId` (looked up in the registry), then `name` (`TrackFX_AddByName`).
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `trackId` | string | required `track_...` |
+| `name` | string | optional, 1–256 bytes. One of `name` / `pluginId` / `ident` is required |
+| `pluginId` | string | optional `plugin_...` |
+| `ident` | string | optional, 1–512 bytes |
+| `index` | integer | optional, 0–512 insert position |
+
+Result is the inserted FX object plus `trackId`. Unknown plugin → `PLUGIN_NOT_FOUND`. Missing track → `TRACK_NOT_FOUND`.
+Undo block: `AI: Insert FX`. Main-thread timeout is 20s.
+
+### `remove_fx`
+
+Parameters: `{ "trackId": "track_...", "fxId": "fx_..." }` or `index`.
+
+Result: `{ "deleted": true, "trackId", "fxId", "index" }`
+Undo block: `AI: Remove FX`.
+
+### `enable_fx` / `disable_fx`
+
+Parameters: same FX slot as `remove_fx`.
+
+Result: FX object with `enabled` true/false.
+Undo blocks: `AI: Enable FX` / `AI: Disable FX`.
+
+### `set_fx_parameter`
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `trackId` | string | required `track_...` |
+| `fxId` | string | optional `fx_...`. One of `fxId` / `index` is required |
+| `index` | integer | optional FX slot 0–512 |
+| `paramIndex` | integer | optional, 0–4095. One of `paramIndex` / `paramName` is required |
+| `paramName` | string | optional; exact match, then substring |
+| `value` | number | required, finite, -1e9–1e9. Clamped to the parameter min/max |
+
+Result includes `fxId`, `paramIndex`, `paramName`, `value`, `min`, `max`, `formatted`.
+Missing parameter → `PARAM_NOT_FOUND`.
+Undo block: `AI: Set FX parameter`.
+
+No natural-language layer in this phase. The LLM still must not name vendor knobs as Production IR.
+
+### `apply_effect_automation`
+
+Compiles a section- or timeline-scoped FX automation plan. The planner reuses the plugin capability picker (prefer FX already on the track, then Cockos / Rea*). It writes inspectable envelope points; it does not map English onto a vendor parameter table.
+
+`intent` values:
+
+| intent | effect |
+|---|---|
+| `increase_reverb` | ensure on-track reverb and rise wet/mix across a range, optionally holding through a section |
+| `rise_feedback` | ensure a delay-capable FX and rise feedback over the last N bars (or a given range) |
+| `only_in_section` | ensure the effect and gate wet/mix so it is on only inside the range |
+
+Range is one of: explicit `start` + length, `sectionId` / `sectionType` (+ `occurrence`), or `bars` for `rise_feedback` (last N bars of the project). For `increase_reverb` + section, `bars` is the lead-in (default 4) before the section start.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `intent` | string | required; one of the values above |
+| `trackId` | string | optional `track_...` |
+| `target` | string | optional track name or role. Required with `trackId` omitted |
+| `sectionId` / `sectionType` / `occurrence` | | same section targeting as `transform_section` |
+| start / length | | same musical-or-seconds rules as `create_midi_item` |
+| `amount` | number | optional, 0.01–1.0, default 0.6 |
+| `bars` | number | optional, 0.25–32. Lead-in or last-N bars depending on intent |
+| `plugin` | string | optional capability-picker constraint |
+| `fxId` | string | optional `fx_...` |
+| `policy` | string | optional `replace` (default) or `overlay` |
+
+Missing target → `TRACK_NOT_FOUND` or `VALIDATION_ERROR`. Missing section → `SECTION_NOT_FOUND`. No plugin for the needed capability → `CAPABILITY_NOT_FOUND`. No matching automatable parameter → `PARAM_NOT_FOUND`. One undo block restores FX + envelopes (`AI: Automate reverb`, …). Main-thread timeout is 20s.
+
+Result includes `intent`, `trackId`, `startSeconds`, `endSeconds`, `automationPlan`, `actions`, `affectedIds`, and `envelope` (`id`, `fxId`, `paramName`, `points[]` with `timeSeconds` / `value` 0–1 / `shape`).
+
+`get_project_state` tracks include `automation` with the same envelope objects so points can be verified.
+
+Phrase-local requests ("only the last word") are not supported.
+
+### `get_automation`
+
+Parameters: `{ "trackId": "track_..." }` plus optional `fxId` / `index` and `paramIndex` / `paramName`.
+
+Result: `{ "trackId", "envelopes": [ { "id", "kind": "fx_param", "fxId", "paramIndex", "paramName", "points" } ] }`.
+
+Omitting the parameter lists envelopes on the track that already have points. Asking for a specific parameter returns that envelope even if it has no points yet (empty `points`).
+
+### `add_automation_point`
+
+Low-level point write. Creates the FX parameter envelope if needed.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `trackId` | string | required `track_...` |
+| `fxId` / `index` | | one required |
+| `paramIndex` / `paramName` | | one required |
+| start | | `startSeconds` or `start {bar,beat,tick}` |
+| `value` | number | required, 0.0–1.0 normalized |
+| `shape` | string | optional `linear` (default), `square`, `slow`, `fast_start`, `fast_end`, `bezier` |
+
+Undo block: `AI: Add automation point`.
 
 ### `create_section`
 
@@ -850,8 +1114,12 @@ Result:
 | `EMPTY_ITEM` | item has no take |
 | `AUDIO_READ_ERROR` | could not read PCM from an audio item |
 | `FILE_NOT_FOUND` | `create_audio_item` path does not exist |
+| `FX_NOT_FOUND` | `fxId` / FX `index` does not match a track FX |
+| `PLUGIN_NOT_FOUND` | `insert_fx` target is not installed / could not be added, or `apply_sound.plugin` matches nothing |
+| `CAPABILITY_NOT_FOUND` | `apply_sound` / `apply_effect_automation` found no installed plugin for the required capability |
+| `PARAM_NOT_FOUND` | FX parameter name or index does not exist, or no automatable role parameter was found |
 
-## Natural-language client (Phase 7–13)
+## Natural-language client (Phase 7–16)
 
 The C++ core still accepts only Command IR. Natural language is compiled **outside** REAPER:
 
@@ -864,7 +1132,7 @@ utterance
 → verify
 ```
 
-The planner may emit only these Production IR types: `SetTempo`, `CreateTrack`, `CreateChordProgression`, `CreateAccompaniment`, `IncreaseSectionEnergy`, `DecreaseSectionEnergy`, `DuplicateWithVariation`, `AddLayer`, `RemoveLayer`, `AddTransition`, `MakeQuieter`, `BalanceTracks`, `AdjustEQ`, `CompressTrack`, `SetPan`, `CreateSend`, `SetReverb`, `ReduceMasking`, `MoveInstrumentBackward`, `MoveInstrumentForward`, `IncreaseClarity`, `Undo`, `Redo`. Unknown types, shell, C++, JSFX, and raw Command IR names are rejected before anything is sent.
+The planner may emit only these Production IR types: `SetTempo`, `CreateTrack`, `CreateChordProgression`, `CreateAccompaniment`, `IncreaseSectionEnergy`, `DecreaseSectionEnergy`, `DuplicateWithVariation`, `AddLayer`, `RemoveLayer`, `AddTransition`, `MakeQuieter`, `BalanceTracks`, `AdjustEQ`, `CompressTrack`, `SetPan`, `CreateSend`, `SetReverb`, `ReduceMasking`, `MoveInstrumentBackward`, `MoveInstrumentForward`, `IncreaseClarity`, `MakeDreamier`, `MoveBackward`, `IncreaseReverb`, `IncreaseDistortion`, `CreateTelephoneEffect`, `CopyFxChain`, `IncreaseReverbIntoSection`, `RiseDelayFeedback`, `RestrictEffectToSection`, `Undo`, `Redo`. Unknown types, shell, C++, JSFX, and raw Command IR names are rejected before anything is sent.
 
 Default CLI uses the deterministic matcher for the first conversation:
 
@@ -886,12 +1154,22 @@ Default CLI uses the deterministic matcher for the first conversation:
 "The vocal needs more clarity."
 "The bass and kick are fighting."
 "Make the guitar quieter."
+"Make this guitar more dreamy and washed out."
+"Make this guitar dreamy and distant."
+"Increase reverb on the guitar."
+"Add more distortion to the guitar."
+"Make this guitar sound like a telephone."
+"Copy the effect chain from Guitar 1 to Guitar 2."
+"Increase reverb into the chorus."
+"Increase the reverb gradually during the last 4 bars before the chorus."
+"Make the delay feedback rise during the final two bars."
+"Only use the effect in the bridge."
 "Undo that."
 ```
 
 `python -m agent --mock "..."` uses canned Production IR JSON (the same path a live LLM would take). Set `RPOS_LLM_API_KEY` (optional `RPOS_LLM_BASE_URL`, `RPOS_LLM_MODEL`) for an OpenAI-compatible provider. The LLM never talks to REAPER APIs.
 
-"Make it quieter" resolves `it` from conversational context (`lastTrackId`), then compiles to `set_track_volume`. Chord progressions use the last created track when one exists (default I–V–vi–IV). `"Make drums that fit this."` compiles to `create_accompaniment` with `roles: ["drums"]`. `"Add a simple bass that follows this but stays out of the way."` uses `roles: ["bass"]`. `"Give me drums and bass for this."` uses `roles: ["drums", "bass"]`. Accompaniment targets the last source item, or REAPER selection if context has no item. `"Make the second chorus bigger."` compiles to `transform_section` with `increase_energy` on chorus occurrence 2 and must not modify other sections. `"The guitar is too forward. Move it back slightly."` compiles to `apply_mix` with `move_backward` on the guitar track (volume + stock FX/send, not a vendor parameter table).
+"Make it quieter" resolves `it` from conversational context (`lastTrackId`), then compiles to `set_track_volume`. Chord progressions use the last created track when one exists (default I–V–vi–IV). `"Make drums that fit this."` compiles to `create_accompaniment` with `roles: ["drums"]`. `"Add a simple bass that follows this but stays out of the way."` uses `roles: ["bass"]`. `"Give me drums and bass for this."` uses `roles: ["drums", "bass"]`. Accompaniment targets the last source item, or REAPER selection if context has no item. `"Make the second chorus bigger."` compiles to `transform_section` with `increase_energy` on chorus occurrence 2 and must not modify other sections. `"The guitar is too forward. Move it back slightly."` compiles to `apply_mix` with `move_backward` on the guitar track (volume + stock FX/send, not a vendor parameter table). `"Make this guitar more dreamy and washed out."` compiles to `apply_sound` with `make_dreamier` (capability-picked on-track FX). `"Make this guitar dreamy and distant."` is `MakeDreamier` + `MoveInstrumentBackward` in one undoable transaction. `"Add reverb to the guitar."` remains mix `SetReverb`; `"Increase reverb on the guitar."` is on-track `IncreaseReverb`. `"Increase reverb into the chorus."` compiles to `apply_effect_automation` with `increase_reverb` on the chorus range. `"Only use the effect in the bridge."` gates the effect to that section. Phrase-local FX ("the last word") is not implemented.
 
 ## Threading
 
@@ -925,7 +1203,7 @@ Connection + compact project summary (no MIDI note dumps).
   "connected": true,
   "executing": false,
   "extension": "reaper_production_os",
-  "version": "0.12.0",
+  "version": "0.16.0",
   "provider": "matcher",
   "project": {
     "tempo": 92.0,

@@ -1,0 +1,19 @@
+[Unit]
+Description=Hermes Desktop backend for the isolated reaper profile
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REAPER_AI_ROOT__
+Environment=HERMES_HOME=%h/.hermes/profiles/reaper
+Environment=REAPER_AI_ROOT=__REAPER_AI_ROOT__
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.hermes/profiles/reaper/.env
+EnvironmentFile=-%h/.config/reaper-ai/reaper.env
+ExecStart=__REAPER_AI_ROOT__/scripts/linux/hermes-reaper-serve.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

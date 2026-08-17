@@ -45,6 +45,11 @@ tests=(
   tests/e2e/test_arrangement.py
   tests/e2e/test_frontend.py
   tests/e2e/test_mixing.py
+  tests/e2e/test_fx.py
+  tests/e2e/test_sound_design.py
+  tests/e2e/test_automation.py
+  tests/e2e/test_snapshot.py
+  tests/e2e/test_mcp.py
 )
 
 failed=0

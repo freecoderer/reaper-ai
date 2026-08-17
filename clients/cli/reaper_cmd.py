@@ -83,6 +83,9 @@ def main(argv: list[str] | None = None) -> int:
             "ping",
             "create_track",
             "get_project_state",
+            "get_project_snapshot",
+            "get_selected_context",
+            "get_section_context",
             "undo",
             "redo",
             "rename_track",
@@ -111,6 +114,20 @@ def main(argv: list[str] | None = None) -> int:
             "select_item",
             "create_audio_item",
             "create_accompaniment",
+            "transform_section",
+            "apply_mix",
+            "apply_sound",
+            "apply_effect_automation",
+            "get_automation",
+            "add_automation_point",
+            "get_installed_plugins",
+            "get_fx_chain",
+            "get_fx_parameters",
+            "insert_fx",
+            "remove_fx",
+            "enable_fx",
+            "disable_fx",
+            "set_fx_parameter",
         ],
     )
     parser.add_argument("args", nargs="*", help="command arguments (name, trackId, values)")
@@ -266,8 +283,84 @@ def main(argv: list[str] | None = None) -> int:
                 parameters["itemId"] = extra[1]
             elif extra[1].startswith("track_"):
                 parameters["trackId"] = extra[1]
+    elif parsed.type == "get_installed_plugins":
+        parameters = {}
+        if extra:
+            parameters["query"] = extra[0]
+        if len(extra) >= 2:
+            parameters["limit"] = int(extra[1])
+    elif parsed.type == "get_fx_chain":
+        if len(extra) != 1:
+            parser.error("get_fx_chain requires trackId")
+        parameters = {"trackId": extra[0]}
+    elif parsed.type == "get_fx_parameters":
+        if len(extra) != 2:
+            parser.error("get_fx_parameters requires trackId and fxId or index")
+        parameters = {"trackId": extra[0]}
+        if extra[1].startswith("fx_"):
+            parameters["fxId"] = extra[1]
+        else:
+            parameters["index"] = int(extra[1])
+    elif parsed.type == "insert_fx":
+        if len(extra) < 2:
+            parser.error("insert_fx requires trackId and name or pluginId")
+        parameters = {"trackId": extra[0]}
+        if extra[1].startswith("plugin_"):
+            parameters["pluginId"] = extra[1]
+        else:
+            parameters["name"] = extra[1]
+    elif parsed.type == "remove_fx":
+        if len(extra) != 2:
+            parser.error("remove_fx requires trackId and fxId or index")
+        parameters = {"trackId": extra[0]}
+        if extra[1].startswith("fx_"):
+            parameters["fxId"] = extra[1]
+        else:
+            parameters["index"] = int(extra[1])
+    elif parsed.type in {"enable_fx", "disable_fx"}:
+        if len(extra) != 2:
+            parser.error(f"{parsed.type} requires trackId and fxId or index")
+        parameters = {"trackId": extra[0]}
+        if extra[1].startswith("fx_"):
+            parameters["fxId"] = extra[1]
+        else:
+            parameters["index"] = int(extra[1])
+    elif parsed.type == "set_fx_parameter":
+        if len(extra) != 4:
+            parser.error("set_fx_parameter requires trackId fxId paramIndex value")
+        parameters = {
+            "trackId": extra[0],
+            "fxId": extra[1],
+            "paramIndex": int(extra[2]),
+            "value": float(extra[3]),
+        }
+    elif parsed.type == "get_project_snapshot":
+        parameters = {}
+        if extra:
+            parameters["attachAnalysis"] = extra[0].lower() not in {"0", "false", "no"}
+        if len(extra) >= 2:
+            parameters["pluginLimit"] = int(extra[1])
+    elif parsed.type == "get_section_context":
+        if not extra:
+            parser.error("get_section_context requires sectionId or sectionType")
+        if extra[0].startswith("section_"):
+            parameters = {"sectionId": extra[0]}
+        else:
+            parameters = {"sectionType": extra[0]}
+        if len(extra) >= 2:
+            parameters["occurrence"] = int(extra[1])
 
-    timeout = 25.0 if parsed.type in {"analyze_source", "create_accompaniment"} else 6.0
+    timeout = 25.0 if parsed.type in {
+        "analyze_source",
+        "create_accompaniment",
+        "get_installed_plugins",
+        "insert_fx",
+        "apply_effect_automation",
+        "get_automation",
+        "get_project_snapshot",
+        "get_selected_context",
+        "get_section_context",
+    } else 6.0
     with ReaperClient(parsed.host, parsed.port, timeout=timeout) as client:
         response = client.request(parsed.type, parameters)
     json.dump(response, sys.stdout, indent=2, ensure_ascii=False)

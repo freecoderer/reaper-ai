@@ -2,7 +2,22 @@
 
 Natural-Language Music Production OS on REAPER. 장기 방향은 [PLAN.md](PLAN.md)를 따른다.
 
-Phase 13까지: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP(볼륨/팬/센드 + 스톡 ReaEQ/ReaComp/ReaVerbate). LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
+Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). 현재 마일스톤은 Phase 19 Personal AI Advisor. 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
+
+Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP, 설치된 플러그인 레지스트리와 트랙 FX 검사/삽입/파라미터, capability로 플러그인을 고르는 Sound Design / Effects Engine MVP, 섹션·타임라인 기준 FX 오토메이션. LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
+
+가까운 로드맵 (PLAN.md):
+
+```text
+17 Project Snapshot / Context  ← complete (0.16.0)
+→ 18 Thin MCP Adapter          ← complete (0.16.0)
+→ 19 Personal AI Advisor       ← current
+→ 20 Advice → Apply → Verify → Undo
+→ 21 Snapshot History
+→ 22 Render + Mix Analysis
+→ 23 Mastering MVP
+→ 24–26 DSP Graph / JSFX / audio-reactive FX
+```
 
 ```text
 Utterance
@@ -63,18 +78,41 @@ cmd /c "`"$vcvars`" && cmake -S . -B build -G `"NMake Makefiles`" -DCMAKE_BUILD_
 
 성공하면 `reaper_production_os.dll`이 `%APPDATA%\REAPER\UserPlugins` 또는 `$env:REAPER_RESOURCE_PATH\UserPlugins`로 복사된다.
 
-### Linux
+### Linux Hermes remote (Windows REAPER)
 
-서버에서 pull 한 뒤:
+개인 리눅스 서버에서 Telegram Hermes와 분리된 `reaper` 프로필 + MCP:
+
+```bash
+chmod +x scripts/linux/*.sh
+./scripts/linux/bootstrap.sh --install-deps
+./scripts/linux/bootstrap.sh --install-service
+# 이후 Windows에서 git push 한 뒤:
+./scripts/linux/deploy.sh
+```
+
+자세한 절차는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 기본 `~/.hermes` Telegram/Todoist/Obsidian 설정은 건드리지 않는다.
+
+Windows 음악 PC:
+
+```powershell
+.\scripts\windows\setup_reaper_remote.ps1 -Apply
+.\scripts\windows\test_reaper_remote.ps1
+```
+
+C++ Command IR는 계속 `127.0.0.1:19847`이다. Tailscale Serve만 tailnet으로 포워드한다. Funnel 금지.
+
+### Linux plugin / e2e
+
+서버에서 pull 한 뒤 리눅스 REAPER 플러그인을 빌드할 때만:
 
 ```bash
 git clone <repo> reaper-ai && cd reaper-ai
 chmod +x scripts/linux/*.sh
-./scripts/linux/bootstrap.sh --install-deps   # Ubuntu/Debian, 최초 1회
-./scripts/linux/bootstrap.sh --e2e            # REAPER 설치·빌드·단위 테스트·기동·e2e
+./scripts/linux/bootstrap.sh --plugin --install-deps   # Ubuntu/Debian, 최초 1회
+./scripts/linux/bootstrap.sh --plugin --e2e            # REAPER 설치·빌드·단위 테스트·기동·e2e
 ```
 
-`--install-deps` 없이 `./scripts/linux/bootstrap.sh`만 해도 플러그인 빌드와 단위 테스트는 돈다. portable REAPER는 `tools/reaper/`에 받고 git에 넣지 않는다. 라이선스는 `REAPER_LICENSE_FILE=/path/to/reaper-license.rk`를 지정하거나 그 폴더에 `reaper-license.rk`를 복사한다.
+`--plugin` 없이 `./scripts/linux/bootstrap.sh`만 하면 Hermes/`reaper` 프로필 쪽이다. portable REAPER 플러그인 빌드는 `--plugin`이 필요하다. portable REAPER는 `tools/reaper/`에 받고 git에 넣지 않는다. 라이선스는 `REAPER_LICENSE_FILE=/path/to/reaper-license.rk`를 지정하거나 그 폴더에 `reaper-license.rk`를 복사한다.
 
 수동 빌드:
 
@@ -98,6 +136,8 @@ cmake --build build -j
 ctest --test-dir build -C Release --output-on-failure
 python tests/unit/test_agent.py
 python tests/unit/test_frontend_api.py
+python tests/unit/test_mcp.py
+python tests/unit/test_hermes_profile.py
 ```
 
 Linux:
@@ -106,6 +146,8 @@ Linux:
 ctest --test-dir build --output-on-failure
 python3 tests/unit/test_agent.py
 python3 tests/unit/test_frontend_api.py
+python3 tests/unit/test_mcp.py
+python3 tests/unit/test_hermes_profile.py
 ```
 
 ## REAPER에서 확장 로드 확인
@@ -136,6 +178,11 @@ python tests/e2e/test_accompaniment.py
 python tests/e2e/test_arrangement.py
 python tests/e2e/test_frontend.py
 python tests/e2e/test_mixing.py
+python tests/e2e/test_fx.py
+python tests/e2e/test_sound_design.py
+python tests/e2e/test_automation.py
+python tests/e2e/test_snapshot.py
+python tests/e2e/test_mcp.py
 ```
 
 Linux에서는 `python3`로 같은 명령을 실행한다.
@@ -150,6 +197,10 @@ python -m agent "Add a simple bass that follows this but stays out of the way."
 python -m agent "Give me drums and bass for this."
 python -m agent "Make the second chorus bigger."
 python -m agent "The guitar is too forward. Move it back slightly."
+python -m agent "Make this guitar more dreamy and washed out."
+python -m agent "Make this guitar dreamy and distant."
+python -m agent "Increase reverb into the chorus."
+python -m agent "Only use the effect in the bridge."
 ```
 
 로컬 프론트엔드 (확장 로드된 REAPER):
@@ -226,6 +277,21 @@ API 키 없이 `--mock`은 수락 문구에 대한 canned Production IR JSON을 
 51. 한 번의 `undo`가 그 믹스 트랜잭션을 되돌린다
 52. `set_pan` / `reduce_masking` / `increase_clarity` / `compress` / `set_reverb` / `create_send` / `balance`가 검사 가능한 상태 변경을 만든다
 53. `"The guitar is too forward. Move it back slightly."` → `MoveInstrumentBackward` → `apply_mix`
+54. `get_installed_plugins`에 스톡 ReaEQ가 있고 `pluginId` / `eq` capability가 있다
+55. `insert_fx`가 트랙에 ReaEQ를 넣고 `get_project_state` `tracks[].fx`에 `id`가 있다
+56. `get_fx_chain` / `get_fx_parameters`로 체인과 파라미터를 읽는다
+57. `set_fx_parameter`가 값을 바꾸고, 한 번의 `undo`가 이전 FX 파라미터를 복구한다
+58. `disable_fx` / `enable_fx` / `remove_fx`가 검사 가능한 상태 변경을 만들고 undo 된다
+59. `apply_sound make_dreamier`가 capability로 리버브 플러그인을 골라 기타 트랙 FX에 넣고, bass는 그대로 둔다. mix `AI Reverb` 센드는 만들지 않는다
+60. inspector `tracks[].fx`로 리버브(및 있으면 delay/EQ)를 확인한다
+61. 한 번의 `undo`가 그 사운드 트랜잭션을 되돌린다
+62. `increase_reverb` / `increase_distortion` / `create_telephone_effect` / `copy_fx_chain`가 검사 가능한 FX 변경을 만든다
+63. `"Make this guitar more dreamy and washed out."` → `MakeDreamier` → `apply_sound`
+64. `"Make this guitar dreamy and distant."` → `MakeDreamier` + `MoveInstrumentBackward` → `apply_sound` + `apply_mix` (한 트랜잭션)
+65. `apply_effect_automation increase_reverb`가 기타 리버브 wet을 알려진 4마디 구간에 올리고, inspector `tracks[].automation`에 포인트가 있다
+66. 한 번의 `undo`가 그 오토메이션을 되돌린다
+67. 섹션 대상 `increase_reverb` / `only_in_section` / `rise_feedback`가 검사 가능한 엔벨로프를 만든다
+68. `"Increase reverb into the chorus."` → `IncreaseReverbIntoSection` → `apply_effect_automation`
 
 프로토콜 스키마는 [docs/protocol.md](docs/protocol.md)에 있다.
 

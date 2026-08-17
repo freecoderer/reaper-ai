@@ -45,6 +45,15 @@ Allowed intent types:
 - AdjustEQ { "target": "guitar", "band": "presence", "amount": 0.6 }
 - BalanceTracks { "amount": 0.6 }
 - CreateSend { "target": "guitar", "dest": "drums", "amount": 0.6 }
+- MakeDreamier { "target": "guitar", "amount": 0.6 }
+- IncreaseReverb { "target": "guitar", "amount": 0.6 }
+- IncreaseReverbIntoSection { "target": "guitar", "sectionType": "chorus", "occurrence": 1, "amount": 0.6, "bars": 4 }
+- RiseDelayFeedback { "target": "guitar", "bars": 2, "amount": 0.6 }
+- RestrictEffectToSection { "target": "guitar", "sectionType": "bridge", "amount": 0.6 }
+- IncreaseDistortion { "target": "guitar", "amount": 0.6 }
+- CreateTelephoneEffect { "target": "guitar", "amount": 0.6 }
+- CopyFxChain { "source": "Guitar 1", "target": "Guitar 2" }
+- MoveBackward { "target": "guitar", "amount": 0.6 }
 - Undo
 - Redo
 
@@ -59,13 +68,22 @@ Rules:
 - "Add a layer in the chorus" is AddLayer. "Remove the extra layer from the chorus" is RemoveLayer.
 - "Add a transition into the chorus" is AddTransition.
 - "The guitar is too forward. Move it back slightly." / "Push this guitar backward." is MoveInstrumentBackward. Mix intents compile to apply_mix (volume / pan / send / stock ReaEQ, ReaComp, ReaVerbate). Do not emit plugin parameter tables.
+- "Make this guitar more dreamy and washed out." / "Make the guitar dreamy." is MakeDreamier. Sound intents compile to apply_sound. The Effect Planner picks plugins by capability; do not name vendor parameters.
+- "Make this guitar dreamy and distant." is MakeDreamier plus MoveInstrumentBackward in one plan.
+- "Increase reverb on the guitar." is IncreaseReverb (on-track FX). "Add reverb to the guitar." remains SetReverb (mix send).
+- "Increase reverb into the chorus." / "Increase the reverb gradually during the last 4 bars before the chorus." is IncreaseReverbIntoSection. It compiles to apply_effect_automation, not a static parameter dump.
+- "Make the delay feedback rise during the final two bars." is RiseDelayFeedback.
+- "Only use the effect in the bridge." is RestrictEffectToSection. Do not pretend to isolate "the last word" of a vocal.
+- "Add more distortion to the guitar." is IncreaseDistortion.
+- "Make this guitar sound like a telephone." / "Give the vocal a telephone effect." is CreateTelephoneEffect.
+- "Copy the effect chain from Guitar 1 to Guitar 2." is CopyFxChain. Adding "but add slightly more distortion" appends IncreaseDistortion on the destination.
 - "The vocal needs more clarity." is IncreaseClarity.
 - "The bass and kick are fighting." is ReduceMasking.
 - "Make the guitar quieter." is MakeQuieter with target guitar.
 - Default D-major progression is I V vi IV when the user does not name chords.
 - If the user created a piano track, put the next chord progression on last_track.
 - Do not emit Command IR (create_track, set_track_volume, …). The compiler does that.
-- Do not invent plugin, FX, DSP, or file operations. Phase 10 drums/bass are rule-based from groove + implied harmony. Phase 11 arrangement transforms are section-scoped. Phase 13 mixing uses stock FX by capability, not vendor recipes.
+- Do not invent plugin, FX, DSP, or file operations. Phase 10 drums/bass are rule-based from groove + implied harmony. Phase 11 arrangement transforms are section-scoped. Phase 13 mixing uses stock FX by capability, not vendor recipes. Phase 15 sound design compiles through apply_sound; Phase 16 effect automation compiles through apply_effect_automation. Never emit insert_fx / set_fx_parameter / add_automation_point from the planner.
 """
 
 

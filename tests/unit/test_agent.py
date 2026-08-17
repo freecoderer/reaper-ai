@@ -331,13 +331,150 @@ def main() -> int:
     )
     check(planned.intents[0].type == "MoveInstrumentBackward", "mock LLM mix backward", planned.to_dict())
 
+    plan = match_mvp_utterance("Make this guitar more dreamy and washed out.")
+    check(plan is not None, "dreamy matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "MakeDreamier", "dreamy intent", plan.to_dict())
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["type"] == "apply_sound", "dreamy command type", commands)
+    check(commands[0]["parameters"]["intent"] == "make_dreamier", "dreamy sound intent", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_g", "dreamy guitar", commands)
+
+    plan = match_mvp_utterance("Make this guitar dreamy and distant.")
+    check(plan is not None, "dreamy distant matcher")
+    assert plan is not None
+    check(len(plan.intents) == 2, "dreamy distant two intents", plan.to_dict())
+    check(plan.intents[0].type == "MakeDreamier", "dreamy first", plan.to_dict())
+    check(plan.intents[1].type == "MoveInstrumentBackward", "distant mix second", plan.to_dict())
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["type"] == "apply_sound", "dreamy distant sound", commands)
+    check(commands[1]["type"] == "apply_mix", "dreamy distant mix", commands)
+    check(commands[1]["parameters"]["intent"] == "move_backward", "distant still mix send", commands)
+
+    plan = match_mvp_utterance("Add reverb to the guitar.")
+    check(plan is not None and plan.intents[0].type == "SetReverb", "add reverb stays mix")
+    plan = match_mvp_utterance("Increase reverb on the guitar.")
+    check(plan is not None and plan.intents[0].type == "IncreaseReverb", "increase reverb is sound")
+    commands = compile_plan(plan, mix_context, mix_state)
+    check(commands[0]["type"] == "apply_sound", "increase reverb command", commands)
+
+    plan = match_mvp_utterance("Add more distortion to the guitar.")
+    check(plan is not None and plan.intents[0].type == "IncreaseDistortion", "distortion matcher")
+    plan = match_mvp_utterance("Make this guitar sound like a telephone.")
+    check(plan is not None and plan.intents[0].type == "CreateTelephoneEffect", "telephone matcher")
+    plan = match_mvp_utterance("Give the vocal a telephone effect.")
+    check(plan is not None and plan.intents[0].fields["target"] == "vocal", "telephone vocal")
+
+    copy_state = {
+        "tempo": 120.0,
+        "tracks": [
+            {"id": "track_g1", "name": "Guitar 1", "volume": 1.0, "pan": 0.0, "items": []},
+            {"id": "track_g2", "name": "Guitar 2", "volume": 1.0, "pan": 0.0, "items": []},
+        ],
+    }
+    copy_context = ConversationContext()
+    plan = match_mvp_utterance("Copy the effect chain from Guitar 1 to Guitar 2.")
+    check(plan is not None and plan.intents[0].type == "CopyFxChain", "copy fx matcher")
+    assert plan is not None
+    commands = compile_plan(plan, copy_context, copy_state)
+    check(commands[0]["type"] == "apply_sound", "copy command type", commands)
+    check(commands[0]["parameters"]["intent"] == "copy_fx_chain", "copy intent", commands)
+    check(commands[0]["parameters"]["sourceTrackId"] == "track_g1", "copy source", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_g2", "copy dest", commands)
+
+    plan = match_mvp_utterance(
+        "Copy the effect chain from Guitar 1 to Guitar 2, but add slightly more distortion."
+    )
+    check(plan is not None, "copy plus distortion matcher")
+    assert plan is not None
+    check(len(plan.intents) == 2, "copy plus distortion intents", plan.to_dict())
+    check(plan.intents[1].type == "IncreaseDistortion", "copy dest distortion", plan.to_dict())
+
+    planned = plan_utterance(
+        "Make this guitar more dreamy and washed out.",
+        mix_context,
+        mix_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "MakeDreamier", "mock LLM dreamier", planned.to_dict())
+
+    auto_state = {
+        "tempo": 120.0,
+        "tracks": [
+            {"id": "track_g", "name": "Guitar", "volume": 1.0, "pan": 0.0, "items": []},
+        ],
+        "sections": [
+            {
+                "id": "section_chorus",
+                "name": "Chorus",
+                "type": "chorus",
+                "startSeconds": 8.0,
+                "startBar": 5,
+                "lengthBars": 8,
+            },
+            {
+                "id": "section_bridge",
+                "name": "Bridge",
+                "type": "bridge",
+                "startSeconds": 24.0,
+                "startBar": 13,
+                "lengthBars": 8,
+            },
+        ],
+    }
+    auto_context = ConversationContext(last_track_id="track_g")
+
+    plan = match_mvp_utterance("Increase reverb into the chorus.")
+    check(plan is not None, "reverb into matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "IncreaseReverbIntoSection", "reverb into intent", plan.to_dict())
+    check(plan.intents[0].fields["sectionType"] == "chorus", "reverb into chorus", plan.to_dict())
+    commands = compile_plan(plan, auto_context, auto_state)
+    check(commands[0]["type"] == "apply_effect_automation", "reverb into command", commands)
+    check(commands[0]["parameters"]["intent"] == "increase_reverb", "reverb into IR intent", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_g", "reverb into track", commands)
+    check(commands[0]["parameters"]["sectionId"] == "section_chorus", "reverb into section", commands)
+
+    plan = match_mvp_utterance("Increase the reverb gradually during the last 4 bars before the chorus.")
+    check(plan is not None, "reverb before matcher")
+    assert plan is not None
+    check(plan.intents[0].fields.get("bars") == 4.0, "reverb before bars", plan.to_dict())
+    commands = compile_plan(plan, auto_context, auto_state)
+    check(commands[0]["parameters"]["bars"] == 4.0, "reverb before command bars", commands)
+
+    plan = match_mvp_utterance("Make the delay feedback rise during the final two bars.")
+    check(plan is not None, "feedback matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "RiseDelayFeedback", "feedback intent", plan.to_dict())
+    check(plan.intents[0].fields["bars"] == 2.0, "feedback bars", plan.to_dict())
+    commands = compile_plan(plan, auto_context, auto_state)
+    check(commands[0]["type"] == "apply_effect_automation", "feedback command", commands)
+    check(commands[0]["parameters"]["intent"] == "rise_feedback", "feedback IR", commands)
+    check("sectionId" not in commands[0]["parameters"], "feedback last bars has no section", commands)
+
+    plan = match_mvp_utterance("Only use the effect in the bridge.")
+    check(plan is not None, "only-in matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "RestrictEffectToSection", "only-in intent", plan.to_dict())
+    commands = compile_plan(plan, auto_context, auto_state)
+    check(commands[0]["parameters"]["intent"] == "only_in_section", "only-in IR", commands)
+    check(commands[0]["parameters"]["sectionId"] == "section_bridge", "only-in bridge", commands)
+
+    planned = plan_utterance(
+        "Increase reverb into the chorus.",
+        auto_context,
+        auto_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "IncreaseReverbIntoSection", "mock LLM automation", planned.to_dict())
+
     try:
         parse_production_plan('{"intents":[{"type":"SetTempo","bpm":0}]}')
         fail("bpm 0 must be invalid")
     except UnsupportedIntent:
         pass
 
-    print("PASS: Phase 13 Production IR planner / compiler")
+    print("PASS: Phase 16 Production IR planner / compiler")
     return 0
 
 

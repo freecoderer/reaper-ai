@@ -6,6 +6,8 @@
 #include "production/accompaniment.h"
 #include "production/arrangement.h"
 #include "production/mixing.h"
+#include "production/sound_design.h"
+#include "production/automation.h"
 #include "protocol/json_codec.h"
 #include "timeline/convert.h"
 
@@ -24,6 +26,8 @@ constexpr std::size_t kMaxNoteIdBytes = 80;
 constexpr std::size_t kMaxIndexIdBytes = 24;
 constexpr std::size_t kMaxInstructionBytes = 512;
 constexpr std::size_t kMaxPathBytes = 512;
+constexpr std::size_t kMaxQueryBytes = 256;
+constexpr std::size_t kMaxIdentBytes = 512;
 constexpr std::size_t kMaxTransactionCommands = 32;
 constexpr double kMinVolume = 0.0;
 constexpr double kMaxVolume = 4.0;
@@ -73,6 +77,14 @@ bool valid_section_id(const std::string& section_id) {
 
 bool valid_item_id(const std::string& item_id) {
   return valid_prefixed_id(item_id, "item_", 6, kMaxItemIdBytes);
+}
+
+bool valid_fx_id(const std::string& fx_id) {
+  return valid_prefixed_id(fx_id, "fx_", 4, kMaxTrackIdBytes);
+}
+
+bool valid_plugin_id(const std::string& plugin_id) {
+  return valid_prefixed_id(plugin_id, "plugin_", 8, kMaxTrackIdBytes);
 }
 
 bool valid_wav_path(const std::string& path) {
@@ -236,6 +248,7 @@ DecodeResult validate_command(const Command& command) {
     case CommandType::Play:
     case CommandType::Stop:
     case CommandType::GetHistory:
+    case CommandType::GetSelectedContext:
       return DecodeResult{true, command, {}};
     case CommandType::CreateTrack:
       if (!valid_track_name(command.create_track.name)) {
@@ -617,6 +630,277 @@ DecodeResult validate_command(const Command& command) {
       const std::string error = validate_mix_spec(spec, spec.intent != MixIntent::BalanceTracks);
       if (!error.empty()) {
         return fail(command, error.c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::GetInstalledPlugins: {
+      const GetInstalledPluginsParams& params = command.get_installed_plugins;
+      if (!params.query.empty() &&
+          (params.query.size() > kMaxQueryBytes || contains_nul(params.query))) {
+        return fail(command, "get_installed_plugins.query must be 1-256 characters without NUL.");
+      }
+      if (params.limit.has_value() && (*params.limit < 1 || *params.limit > 4096)) {
+        return fail(command, "get_installed_plugins.limit must be between 1 and 4096.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::GetFxChain:
+      if (!valid_track_id(command.fx_slot.track_id)) {
+        return fail(command, "get_fx_chain.trackId must be a track_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::GetFxParameters:
+    case CommandType::RemoveFx:
+    case CommandType::EnableFx:
+    case CommandType::DisableFx: {
+      const char* prefix = command_type_name(command.type);
+      if (!valid_track_id(command.fx_slot.track_id)) {
+        return fail(command, (std::string(prefix) + ".trackId must be a track_... identifier.").c_str());
+      }
+      if (command.fx_slot.fx_id.empty() && !command.fx_slot.index.has_value()) {
+        return fail(command, (std::string(prefix) + " requires fxId or index.").c_str());
+      }
+      if (!command.fx_slot.fx_id.empty() && !valid_fx_id(command.fx_slot.fx_id)) {
+        return fail(command, (std::string(prefix) + ".fxId must be an fx_... identifier.").c_str());
+      }
+      if (command.fx_slot.index.has_value() &&
+          (*command.fx_slot.index < 0 || *command.fx_slot.index > 512)) {
+        return fail(command, (std::string(prefix) + ".index must be between 0 and 512.").c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::InsertFx: {
+      const InsertFxParams& params = command.insert_fx;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "insert_fx.trackId must be a track_... identifier.");
+      }
+      const int selectors =
+          (params.name.empty() ? 0 : 1) + (params.plugin_id.empty() ? 0 : 1) + (params.ident.empty() ? 0 : 1);
+      if (selectors == 0) {
+        return fail(command, "insert_fx requires name, pluginId, or ident.");
+      }
+      if (!params.name.empty() && !valid_track_name(params.name)) {
+        return fail(command, "insert_fx.name must be 1-256 characters without NUL.");
+      }
+      if (!params.plugin_id.empty() && !valid_plugin_id(params.plugin_id)) {
+        return fail(command, "insert_fx.pluginId must be a plugin_... identifier.");
+      }
+      if (!params.ident.empty() &&
+          (params.ident.size() > kMaxIdentBytes || contains_nul(params.ident))) {
+        return fail(command, "insert_fx.ident must be 1-512 characters without NUL.");
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "insert_fx.index must be between 0 and 512.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::SetFxParameter: {
+      const SetFxParameterParams& params = command.set_fx_parameter;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "set_fx_parameter.trackId must be a track_... identifier.");
+      }
+      if (params.fx_id.empty() && !params.index.has_value()) {
+        return fail(command, "set_fx_parameter requires fxId or index.");
+      }
+      if (!params.fx_id.empty() && !valid_fx_id(params.fx_id)) {
+        return fail(command, "set_fx_parameter.fxId must be an fx_... identifier.");
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "set_fx_parameter.index must be between 0 and 512.");
+      }
+      if (!params.param_index.has_value() && params.param_name.empty()) {
+        return fail(command, "set_fx_parameter requires paramIndex or paramName.");
+      }
+      if (params.param_index.has_value() &&
+          (*params.param_index < 0 || *params.param_index > 4095)) {
+        return fail(command, "set_fx_parameter.paramIndex must be between 0 and 4095.");
+      }
+      if (!params.param_name.empty() && !valid_track_name(params.param_name)) {
+        return fail(command, "set_fx_parameter.paramName must be 1-256 characters without NUL.");
+      }
+      if (!params.value.has_value() || !std::isfinite(*params.value) ||
+          *params.value < -1.0e9 || *params.value > 1.0e9) {
+        return fail(command, "set_fx_parameter.value must be a finite number between -1e9 and 1e9.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::ApplySound: {
+      const ApplySoundParams& params = command.apply_sound;
+      if (!sound_intent_from_name(params.intent)) {
+        return fail(command,
+                    "apply_sound.intent must be make_dreamier, move_backward, increase_reverb, "
+                    "increase_distortion, create_telephone_effect, or copy_fx_chain.");
+      }
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "apply_sound.trackId must be a track_... identifier.");
+      }
+      if (!params.source_track_id.empty() && !valid_track_id(params.source_track_id)) {
+        return fail(command, "apply_sound.sourceTrackId must be a track_... identifier.");
+      }
+      if (!params.target.empty() && !valid_track_name(params.target)) {
+        return fail(command, "apply_sound.target must be 1-256 characters without NUL.");
+      }
+      if (!params.source.empty() && !valid_track_name(params.source)) {
+        return fail(command, "apply_sound.source must be 1-256 characters without NUL.");
+      }
+      if (!params.plugin.empty() && !valid_track_name(params.plugin)) {
+        return fail(command, "apply_sound.plugin must be 1-256 characters without NUL.");
+      }
+      SoundSpec spec;
+      spec.intent = *sound_intent_from_name(params.intent);
+      spec.track_id = params.track_id;
+      spec.target = params.target;
+      spec.source_track_id = params.source_track_id;
+      spec.source = params.source;
+      spec.amount = params.amount.value_or(kDefaultSoundAmount);
+      spec.plugin = params.plugin;
+      const std::string error = validate_sound_spec(spec);
+      if (!error.empty()) {
+        return fail(command, error.c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::GetAutomation: {
+      const GetAutomationParams& params = command.get_automation;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "get_automation.trackId must be a track_... identifier.");
+      }
+      if (!params.fx_id.empty() && !valid_fx_id(params.fx_id)) {
+        return fail(command, "get_automation.fxId must be an fx_... identifier.");
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "get_automation.index must be between 0 and 512.");
+      }
+      if (params.param_index.has_value() && (*params.param_index < 0 || *params.param_index > 4095)) {
+        return fail(command, "get_automation.paramIndex must be between 0 and 4095.");
+      }
+      if (!params.param_name.empty() && !valid_track_name(params.param_name)) {
+        return fail(command, "get_automation.paramName must be 1-256 characters without NUL.");
+      }
+      if ((params.param_index.has_value() || !params.param_name.empty()) && params.fx_id.empty() &&
+          !params.index.has_value()) {
+        return fail(command, "get_automation requires fxId or index when selecting a parameter.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::AddAutomationPoint: {
+      const AddAutomationPointParams& params = command.add_automation_point;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "add_automation_point.trackId must be a track_... identifier.");
+      }
+      if (params.fx_id.empty() && !params.index.has_value()) {
+        return fail(command, "add_automation_point requires fxId or index.");
+      }
+      if (!params.fx_id.empty() && !valid_fx_id(params.fx_id)) {
+        return fail(command, "add_automation_point.fxId must be an fx_... identifier.");
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "add_automation_point.index must be between 0 and 512.");
+      }
+      if (!params.param_index.has_value() && params.param_name.empty()) {
+        return fail(command, "add_automation_point requires paramIndex or paramName.");
+      }
+      if (params.param_index.has_value() && (*params.param_index < 0 || *params.param_index > 4095)) {
+        return fail(command, "add_automation_point.paramIndex must be between 0 and 4095.");
+      }
+      if (!params.param_name.empty() && !valid_track_name(params.param_name)) {
+        return fail(command, "add_automation_point.paramName must be 1-256 characters without NUL.");
+      }
+      if (const char* error = validate_time_spec(params.time, true, false)) {
+        return fail(command, error);
+      }
+      if (!params.value.has_value() || !std::isfinite(*params.value) || *params.value < 0.0 ||
+          *params.value > 1.0) {
+        return fail(command, "add_automation_point.value must be between 0.0 and 1.0.");
+      }
+      if (!params.shape.empty() && !envelope_shape_from_name(params.shape)) {
+        return fail(command,
+                    "add_automation_point.shape must be linear, square, slow, fast_start, fast_end, or bezier.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::ApplyEffectAutomation: {
+      const ApplyEffectAutomationParams& params = command.apply_effect_automation;
+      if (!automation_intent_from_name(params.intent)) {
+        return fail(command,
+                    "apply_effect_automation.intent must be increase_reverb, rise_feedback, or only_in_section.");
+      }
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "apply_effect_automation.trackId must be a track_... identifier.");
+      }
+      if (!params.target.empty() && !valid_track_name(params.target)) {
+        return fail(command, "apply_effect_automation.target must be 1-256 characters without NUL.");
+      }
+      if (params.track_id.empty() && params.target.empty()) {
+        return fail(command, "apply_effect_automation requires trackId or target.");
+      }
+      if (!params.section_id.empty() && !valid_section_id(params.section_id)) {
+        return fail(command, "apply_effect_automation.sectionId must be a section_... identifier.");
+      }
+      if (!params.section_type.empty() && !normalize_section_type(params.section_type)) {
+        return fail(command,
+                    "apply_effect_automation.sectionType must be intro, verse, pre_chorus, chorus, bridge, "
+                    "outro, or custom.");
+      }
+      if (params.occurrence.has_value() &&
+          (*params.occurrence != -1 && (*params.occurrence < 1 || *params.occurrence > 32))) {
+        return fail(command, "apply_effect_automation.occurrence must be -1 (last) or 1-32.");
+      }
+      const bool has_start = has_musical_start(params.time) || has_seconds_start(params.time);
+      const bool has_length = length_field_count(params.time) > 0;
+      if (has_start || has_length) {
+        if (const char* error = validate_time_spec(params.time, true, true)) {
+          return fail(command, error);
+        }
+      }
+      if (params.amount.has_value() &&
+          (!std::isfinite(*params.amount) || *params.amount < 0.01 || *params.amount > 1.0)) {
+        return fail(command, "apply_effect_automation.amount must be between 0.01 and 1.0.");
+      }
+      if (params.bars.has_value() &&
+          (!std::isfinite(*params.bars) || *params.bars < 0.25 || *params.bars > 32.0)) {
+        return fail(command, "apply_effect_automation.bars must be between 0.25 and 32.0.");
+      }
+      if (!params.plugin.empty() && !valid_track_name(params.plugin)) {
+        return fail(command, "apply_effect_automation.plugin must be 1-256 characters without NUL.");
+      }
+      if (!params.fx_id.empty() && !valid_fx_id(params.fx_id)) {
+        return fail(command, "apply_effect_automation.fxId must be an fx_... identifier.");
+      }
+      if (!params.policy.empty() && params.policy != "replace" && params.policy != "overlay") {
+        return fail(command, "apply_effect_automation.policy must be replace or overlay.");
+      }
+      const auto intent = automation_intent_from_name(params.intent);
+      const bool has_section = !params.section_id.empty() || !params.section_type.empty();
+      const bool has_range = has_start && has_length;
+      const bool last_bars = intent && *intent == AutomationIntent::RiseFeedback && params.bars.has_value();
+      if (!has_section && !has_range && !last_bars) {
+        return fail(command,
+                    "apply_effect_automation requires a section, a time range, or bars for rise_feedback.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::GetProjectSnapshot: {
+      const GetProjectSnapshotParams& params = command.get_project_snapshot;
+      if (params.plugin_limit.has_value() && (*params.plugin_limit < 1 || *params.plugin_limit > 4096)) {
+        return fail(command, "get_project_snapshot.pluginLimit must be between 1 and 4096.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::GetSectionContext: {
+      const GetSectionContextParams& params = command.get_section_context;
+      if (!params.section_id.empty() && !valid_section_id(params.section_id)) {
+        return fail(command, "get_section_context.sectionId must be a section_... identifier.");
+      }
+      if (!params.section_type.empty() && !normalize_section_type(params.section_type)) {
+        return fail(command, "get_section_context.sectionType is not a known section type.");
+      }
+      if (params.section_id.empty() && params.section_type.empty()) {
+        return fail(command, "get_section_context requires sectionId or sectionType.");
+      }
+      if (params.occurrence.has_value() &&
+          (*params.occurrence != -1 && (*params.occurrence < 1 || *params.occurrence > 32))) {
+        return fail(command, "get_section_context.occurrence must be -1 (last) or 1-32.");
       }
       return DecodeResult{true, command, {}};
     }

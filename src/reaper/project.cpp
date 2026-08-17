@@ -103,6 +103,35 @@ std::vector<TrackInfo> list_tracks() {
   return tracks;
 }
 
+std::vector<TrackInfo> list_selected_tracks() {
+  std::vector<TrackInfo> tracks;
+  if (!CountSelectedTracks || !GetSelectedTrack) {
+    return tracks;
+  }
+  const int count = CountSelectedTracks(nullptr);
+  tracks.reserve(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    MediaTrack* track = GetSelectedTrack(nullptr, i);
+    if (!track) {
+      continue;
+    }
+    int index = -1;
+    if (CountTracks && GetTrack) {
+      const int total = CountTracks(nullptr);
+      for (int t = 0; t < total; ++t) {
+        if (GetTrack(nullptr, t) == track) {
+          index = t;
+          break;
+        }
+      }
+    }
+    TrackInfo info;
+    fill_track_info(info, track, index);
+    tracks.push_back(info);
+  }
+  return tracks;
+}
+
 std::optional<TrackInfo> insert_named_track(const std::string& name) {
   if (!CountTracks || !InsertTrackAtIndex || !GetTrack) {
     return std::nullopt;

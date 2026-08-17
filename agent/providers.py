@@ -174,11 +174,120 @@ _CANNED: dict[str, str] = {
             "intents": [{"type": "BalanceTracks", "amount": 0.6}],
         }
     ),
+    "make this guitar more dreamy and washed out": json.dumps(
+        {
+            "plan": "Make the guitar dreamier.",
+            "intents": [{"type": "MakeDreamier", "target": "guitar", "amount": 0.6}],
+        }
+    ),
+    "make the guitar dreamy": json.dumps(
+        {
+            "plan": "Make the guitar dreamier.",
+            "intents": [{"type": "MakeDreamier", "target": "guitar", "amount": 0.6}],
+        }
+    ),
+    "make this guitar dreamy and distant": json.dumps(
+        {
+            "plan": "Make the guitar dreamier and move it backward in the mix.",
+            "intents": [
+                {"type": "MakeDreamier", "target": "guitar", "amount": 0.6},
+                {"type": "MoveInstrumentBackward", "target": "guitar", "amount": 0.6},
+            ],
+        }
+    ),
+    "increase reverb on the guitar": json.dumps(
+        {
+            "plan": "Increase on-track reverb on the guitar.",
+            "intents": [{"type": "IncreaseReverb", "target": "guitar", "amount": 0.6}],
+        }
+    ),
+    "add more distortion to the guitar": json.dumps(
+        {
+            "plan": "Increase distortion on the guitar.",
+            "intents": [{"type": "IncreaseDistortion", "target": "guitar", "amount": 0.6}],
+        }
+    ),
+    "make this guitar sound like a telephone": json.dumps(
+        {
+            "plan": "Create a telephone effect on the guitar.",
+            "intents": [{"type": "CreateTelephoneEffect", "target": "guitar", "amount": 0.6}],
+        }
+    ),
+    "give the vocal a telephone effect": json.dumps(
+        {
+            "plan": "Create a telephone effect on the vocal.",
+            "intents": [{"type": "CreateTelephoneEffect", "target": "vocal", "amount": 0.6}],
+        }
+    ),
+    "copy the effect chain from guitar 1 to guitar 2": json.dumps(
+        {
+            "plan": "Copy the FX chain from guitar 1 to guitar 2.",
+            "intents": [{"type": "CopyFxChain", "source": "guitar 1", "target": "guitar 2"}],
+        }
+    ),
+    "copy the effect chain from guitar 1 to guitar 2, but add slightly more distortion": json.dumps(
+        {
+            "plan": "Copy the FX chain from guitar 1 to guitar 2 and add distortion.",
+            "intents": [
+                {"type": "CopyFxChain", "source": "guitar 1", "target": "guitar 2"},
+                {"type": "IncreaseDistortion", "target": "guitar 2", "amount": 0.35},
+            ],
+        }
+    ),
+    "increase reverb into the chorus": json.dumps(
+        {
+            "plan": "Increase reverb into the chorus.",
+            "intents": [
+                {
+                    "type": "IncreaseReverbIntoSection",
+                    "target": "last_track",
+                    "sectionType": "chorus",
+                    "amount": 0.6,
+                    "bars": 4.0,
+                }
+            ],
+        }
+    ),
+    "increase the reverb gradually during the last 4 bars before the chorus": json.dumps(
+        {
+            "plan": "Increase reverb during the last 4 bars before the chorus.",
+            "intents": [
+                {
+                    "type": "IncreaseReverbIntoSection",
+                    "target": "last_track",
+                    "sectionType": "chorus",
+                    "amount": 0.6,
+                    "bars": 4.0,
+                }
+            ],
+        }
+    ),
+    "make the delay feedback rise during the final two bars": json.dumps(
+        {
+            "plan": "Raise delay feedback over the last 2 bars.",
+            "intents": [
+                {"type": "RiseDelayFeedback", "target": "last_track", "amount": 0.6, "bars": 2.0}
+            ],
+        }
+    ),
+    "only use the effect in the bridge": json.dumps(
+        {
+            "plan": "Use the effect only in the bridge.",
+            "intents": [
+                {
+                    "type": "RestrictEffectToSection",
+                    "target": "last_track",
+                    "sectionType": "bridge",
+                    "amount": 0.6,
+                }
+            ],
+        }
+    ),
 }
 
 
 class MockLlmProvider:
-    """Returns canned Production IR JSON for the Phase 7–13 acceptance phrases."""
+    """Returns canned Production IR JSON for the Phase 7–16 acceptance phrases."""
 
     def complete(self, system: str, user: str) -> str:
         utterance = _utterance_from_user(user)

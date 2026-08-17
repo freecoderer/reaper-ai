@@ -14,7 +14,15 @@ sys.path.insert(0, str(ROOT / "clients" / "cli"))
 from reaper_cmd import ReaperClient, wait_for_server  # noqa: E402
 
 from agent.loop import AgentError, ConversationAgent  # noqa: E402
-from agent.providers import MockLlmProvider  # noqa: E402
+
+FIXTURE_TRACK_NAMES = {"AI Arrangement Piano", "AI Layer", "AI Transition"}
+
+
+def delete_named_tracks(client: ReaperClient, names: set[str]) -> None:
+    state = require(client.request("get_project_state"), "named-track cleanup")
+    for track in state.get("tracks") or []:
+        if str(track.get("name") or "") in names and isinstance(track.get("id"), str):
+            client.request("delete_track", {"trackId": track["id"]})
 
 
 def fail(message: str, payload: object | None = None) -> None:
@@ -65,6 +73,19 @@ def all_notes(state: dict, track_id: str) -> list[dict]:
     return notes
 
 
+def section_occurrence(state: dict, section_id: str, section_type: str) -> int | None:
+    matched = [
+        section
+        for section in (state.get("sections") or [])
+        if isinstance(section, dict) and section.get("type") == section_type
+    ]
+    matched.sort(key=lambda section: float(section.get("startSeconds") or 0.0))
+    for index, section in enumerate(matched, start=1):
+        if section.get("id") == section_id:
+            return index
+    return None
+
+
 def notes_at_bar(notes: list[dict], bar: int) -> list[dict]:
     found = []
     for note in notes:
@@ -86,10 +107,21 @@ def main() -> int:
 
     with ReaperClient(timeout=25.0) as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.12.0":
-            fail("extension version should be 0.12.0", ping)
+        if ping.get("version") != "0.16.0":
+            fail("extension version should be 0.16.0", ping)
 
         require(client.request("stop"), "stop")
+        delete_named_tracks(client, FIXTURE_TRACK_NAMES)
+        stale = require(client.request("get_project_state"), "wipe inspect")
+        for section in list(stale.get("sections") or []):
+            sid = section.get("id")
+            if isinstance(sid, str):
+                client.request("delete_section", {"sectionId": sid})
+        stale = require(client.request("get_project_state"), "wipe regions")
+        for region in list(stale.get("regions") or []):
+            rid = region.get("id")
+            if isinstance(rid, str):
+                client.request("delete_region", {"regionId": rid})
         baseline = require(client.request("get_project_state"), "baseline")
         baseline_tracks = track_ids(baseline)
         baseline_sections = {section["id"] for section in baseline.get("sections") or []}
@@ -186,11 +218,19 @@ def main() -> int:
         verse_v, chorus1_v, chorus2_v = snapshot_markers(before)
         if (verse_v, chorus1_v, chorus2_v) != (80, 80, 80):
             fail("fixture velocities should be 80", {"verse": verse_v, "c1": chorus1_v, "c2": chorus2_v})
+        chorus2_occ = section_occurrence(before, chorus2_id, "chorus")
+        if chorus2_occ is None:
+            fail("fixture chorus 2 missing from inspector", before)
 
         energy = require(
             client.request(
                 "transform_section",
-                {"transform": "increase_energy", "sectionType": "chorus", "occurrence": 2, "amount": 0.6},
+                {
+                    "transform": "increase_energy",
+                    "sectionType": "chorus",
+                    "occurrence": chorus2_occ,
+                    "amount": 0.6,
+                },
             ),
             "increase second chorus energy",
         )
@@ -222,9 +262,19 @@ def main() -> int:
         if pitch_vel(notes_at_bar(all_notes(restored, piano_id), 17), 76) is not None:
             fail("undo should remove the extra octave", all_notes(restored, piano_id))
 
-        agent = ConversationAgent(client, provider=MockLlmProvider())
+        agent = ConversationAgent(client)
+        ordinals = {1: "first", 2: "second", 3: "third", 4: "fourth"}
+        chorus_count = sum(
+            1 for section in (before.get("sections") or []) if section.get("type") == "chorus"
+        )
+        if chorus2_occ in ordinals:
+            bigger_utterance = f"Make the {ordinals[chorus2_occ]} chorus bigger."
+        elif chorus2_occ == chorus_count:
+            bigger_utterance = "Make the last chorus bigger."
+        else:
+            fail("cannot phrase NL for fixture chorus 2", {"occurrence": chorus2_occ, "count": chorus_count})
         try:
-            nl = agent.say("Make the second chorus bigger.")
+            nl = agent.say(bigger_utterance)
         except AgentError as exc:
             fail(f"NL bigger failed: {exc}", getattr(exc, "payload", None))
         if nl["commands"][0]["type"] != "transform_section":
@@ -244,7 +294,12 @@ def main() -> int:
         layer = require(
             client.request(
                 "transform_section",
-                {"transform": "add_layer", "sectionType": "chorus", "occurrence": 2, "layerRole": "double"},
+                {
+                    "transform": "add_layer",
+                    "sectionType": "chorus",
+                    "occurrence": chorus2_occ,
+                    "layerRole": "double",
+                },
             ),
             "add_layer",
         )
@@ -271,7 +326,10 @@ def main() -> int:
                 fail("layer notes must stay inside chorus 2", note)
 
         removed = require(
-            client.request("transform_section", {"transform": "remove_layer", "sectionType": "chorus", "occurrence": 2}),
+            client.request(
+                "transform_section",
+                {"transform": "remove_layer", "sectionType": "chorus", "occurrence": chorus2_occ},
+            ),
             "remove_layer",
         )
         if int(removed.get("notesDeleted") or 0) < 1 and not removed.get("affectedIds"):
@@ -285,7 +343,7 @@ def main() -> int:
         duplicated = require(
             client.request(
                 "transform_section",
-                {"transform": "duplicate_with_variation", "sectionType": "chorus", "occurrence": 2},
+                {"transform": "duplicate_with_variation", "sectionType": "chorus", "occurrence": chorus2_occ},
             ),
             "duplicate chorus 2",
         )
@@ -310,7 +368,7 @@ def main() -> int:
         transition = require(
             client.request(
                 "transform_section",
-                {"transform": "add_transition", "sectionType": "chorus", "occurrence": 2, "bars": 1},
+                {"transform": "add_transition", "sectionType": "chorus", "occurrence": chorus2_occ, "bars": 1},
             ),
             "add_transition",
         )
@@ -336,7 +394,12 @@ def main() -> int:
         quieter = require(
             client.request(
                 "transform_section",
-                {"transform": "decrease_energy", "sectionType": "chorus", "occurrence": 2, "amount": 0.6},
+                {
+                    "transform": "decrease_energy",
+                    "sectionType": "chorus",
+                    "occurrence": chorus2_occ,
+                    "amount": 0.6,
+                },
             ),
             "decrease_energy",
         )
@@ -352,7 +415,7 @@ def main() -> int:
 
         missing = client.request(
             "transform_section",
-            {"transform": "increase_energy", "sectionType": "chorus", "occurrence": 9},
+            {"transform": "increase_energy", "sectionType": "chorus", "occurrence": 32},
         )
         if missing.get("success") or missing.get("error", {}).get("code") != "SECTION_NOT_FOUND":
             fail("missing occurrence should be SECTION_NOT_FOUND", missing)

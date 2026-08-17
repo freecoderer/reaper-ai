@@ -114,7 +114,16 @@ void handle_client(socket_t client) {
         if (validated.command.type == CommandType::AnalyzeSource ||
             validated.command.type == CommandType::CreateAccompaniment ||
             validated.command.type == CommandType::TransformSection ||
-            validated.command.type == CommandType::ApplyMix) {
+            validated.command.type == CommandType::ExecuteTransaction ||
+            validated.command.type == CommandType::ApplyMix ||
+            validated.command.type == CommandType::ApplySound ||
+            validated.command.type == CommandType::ApplyEffectAutomation ||
+            validated.command.type == CommandType::GetAutomation ||
+            validated.command.type == CommandType::GetInstalledPlugins ||
+            validated.command.type == CommandType::InsertFx ||
+            validated.command.type == CommandType::GetProjectSnapshot ||
+            validated.command.type == CommandType::GetSelectedContext ||
+            validated.command.type == CommandType::GetSectionContext) {
           timeout_ms = kAnalyzeTimeoutMs;
         }
         response = submit_and_wait(validated.command, std::chrono::milliseconds(timeout_ms));

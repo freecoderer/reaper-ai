@@ -14,6 +14,8 @@ ALLOWED_COMMAND_TYPES = {
     "create_accompaniment",
     "transform_section",
     "apply_mix",
+    "apply_sound",
+    "apply_effect_automation",
     "set_track_volume",
     "undo",
     "redo",
@@ -35,6 +37,21 @@ INTENT_TO_TRANSFORM = {
     "AddLayer": "add_layer",
     "RemoveLayer": "remove_layer",
     "AddTransition": "add_transition",
+}
+
+INTENT_TO_SOUND = {
+    "MakeDreamier": "make_dreamier",
+    "MoveBackward": "move_backward",
+    "IncreaseReverb": "increase_reverb",
+    "IncreaseDistortion": "increase_distortion",
+    "CreateTelephoneEffect": "create_telephone_effect",
+    "CopyFxChain": "copy_fx_chain",
+}
+
+INTENT_TO_AUTOMATION = {
+    "IncreaseReverbIntoSection": "increase_reverb",
+    "RiseDelayFeedback": "rise_feedback",
+    "RestrictEffectToSection": "only_in_section",
 }
 
 INTENT_TO_MIX = {
@@ -283,6 +300,41 @@ def compile_intent(
             else:
                 parameters["destName"] = str(dest)
         return [{"type": "apply_mix", "parameters": parameters}]
+    if intent.type in INTENT_TO_SOUND:
+        parameters: dict[str, Any] = {"intent": INTENT_TO_SOUND[intent.type]}
+        target = intent.fields.get("target")
+        track_id = _resolve_track_id(target, context, project_state, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        elif intent.fields.get("target"):
+            parameters["target"] = str(intent.fields["target"])
+        source = intent.fields.get("source")
+        if source:
+            source_id = _resolve_track_id(source, context, project_state, required=intent.type == "CopyFxChain")
+            if source_id:
+                parameters["sourceTrackId"] = source_id
+            else:
+                parameters["source"] = str(source)
+        if "amount" in intent.fields:
+            parameters["amount"] = float(intent.fields["amount"])
+        if intent.fields.get("plugin"):
+            parameters["plugin"] = str(intent.fields["plugin"])
+        return [{"type": "apply_sound", "parameters": parameters}]
+    if intent.type in INTENT_TO_AUTOMATION:
+        parameters: dict[str, Any] = {"intent": INTENT_TO_AUTOMATION[intent.type]}
+        target = intent.fields.get("target")
+        track_id = _resolve_track_id(target, context, project_state, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        elif intent.fields.get("target"):
+            parameters["target"] = str(intent.fields["target"])
+        if intent.fields.get("sectionId") or intent.fields.get("sectionType"):
+            parameters.update(_resolve_section_params(intent.fields, context, project_state))
+        if "amount" in intent.fields:
+            parameters["amount"] = float(intent.fields["amount"])
+        if "bars" in intent.fields:
+            parameters["bars"] = float(intent.fields["bars"])
+        return [{"type": "apply_effect_automation", "parameters": parameters}]
     if intent.type == "MakeQuieter":
         target = intent.fields.get("target", intent.fields.get("trackId"))
         track_id = _resolve_track_id(target, context, project_state, required=True)

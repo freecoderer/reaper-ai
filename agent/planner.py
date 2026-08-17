@@ -134,6 +134,63 @@ _SEND = re.compile(
     rf"^(?:please\s+)?(?:create|add)(?:\s+a)?\s+send\s+from(?:\s+the)?\s+({_INSTR})\s+to(?:\s+the)?\s+({_INSTR})$",
     re.IGNORECASE,
 )
+_DREAMY_DISTANT = re.compile(
+    rf"^(?:please\s+)?make(?:\s+(?:this|the|that))?\s+({_INSTR})\s+"
+    rf"(?:(?:more\s+)?(?:dreamy|dreamier)\s+and\s+distant|distant\s+and\s+(?:more\s+)?(?:dreamy|dreamier))$",
+    re.IGNORECASE,
+)
+_DREAMY = re.compile(
+    rf"^(?:please\s+)?make(?:\s+(?:this|the|that))?\s+({_INSTR})\s+"
+    rf"(?:more\s+)?(?:dreamy|dreamier)(?:\s+and\s+washed\s+out)?$",
+    re.IGNORECASE,
+)
+_INCREASE_REVERB = re.compile(
+    rf"^(?:please\s+)?(?:increase(?:\s+the)?\s+reverb\s+on(?:\s+the)?\s+({_INSTR})"
+    rf"|make(?:\s+the)?\s+({_INSTR})\s+(?:more\s+)?(?:reverberant|wetter))$",
+    re.IGNORECASE,
+)
+_INCREASE_DISTORTION = re.compile(
+    rf"^(?:please\s+)?(?:(?:add|increase)(?:\s+(?:slightly\s+)?more)?\s+distortion\s+(?:to|on)(?:\s+the)?\s+({_INSTR})"
+    rf"|make(?:\s+the)?\s+({_INSTR})\s+(?:more\s+)?distort(?:ed|ion))$",
+    re.IGNORECASE,
+)
+_TELEPHONE = re.compile(
+    rf"^(?:please\s+)?(?:make(?:\s+(?:this|the|that))?\s+({_INSTR})\s+(?:sound\s+)?(?:like\s+a\s+)?telephone(?:\s+effect)?"
+    rf"|give(?:\s+the)?\s+({_INSTR})\s+a\s+telephone\s+effect)$",
+    re.IGNORECASE,
+)
+_COPY_FX_DIST = re.compile(
+    r"^(?:please\s+)?copy(?:\s+the)?\s+(?:effect|fx)\s+chain\s+from(?:\s+the)?\s+(.+?)\s+to(?:\s+the)?\s+(.+?)"
+    r",\s+but\s+add\s+(?:slightly\s+)?more\s+distortion$",
+    re.IGNORECASE,
+)
+_COPY_FX = re.compile(
+    r"^(?:please\s+)?copy(?:\s+the)?\s+(?:effect|fx)\s+chain\s+from(?:\s+the)?\s+(.+?)\s+to(?:\s+the)?\s+(.+)$",
+    re.IGNORECASE,
+)
+_BAR_COUNT = r"(?P<bars>\d+(?:\.\d+)?|two|three|four)"
+_REVERB_INTO = re.compile(
+    rf"^(?:please\s+)?increase(?:\s+the)?\s+reverb(?:\s+gradually)?"
+    rf"\s+(?:in)?to(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}(?:\s+section)?$",
+    re.IGNORECASE,
+)
+_REVERB_BEFORE = re.compile(
+    rf"^(?:please\s+)?increase(?:\s+the)?\s+reverb(?:\s+gradually)?"
+    rf"\s+during\s+the\s+last\s+{_BAR_COUNT}\s+bars?\s+before(?:\s+the)?\s+"
+    rf"(?:{_ORDINAL}\s+)?{_SECTION}(?:\s+section)?$",
+    re.IGNORECASE,
+)
+_FEEDBACK_RISE = re.compile(
+    rf"^(?:please\s+)?make(?:\s+the)?\s+delay\s+feedback\s+rise\s+during\s+the\s+"
+    rf"(?:final|last)\s+{_BAR_COUNT}\s+bars?"
+    rf"(?:\s+(?:of|in)(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}(?:\s+section)?)?$",
+    re.IGNORECASE,
+)
+_ONLY_EFFECT = re.compile(
+    rf"^(?:please\s+)?only\s+use\s+the\s+effect\s+in(?:\s+the)?\s+(?:{_ORDINAL}\s+)?{_SECTION}"
+    rf"(?:\s+section)?$",
+    re.IGNORECASE,
+)
 
 _ORDINAL_VALUES = {
     "first": 1,
@@ -182,6 +239,14 @@ def _mix_target_name(raw: str) -> str:
 
 def _mix_amount(text: str) -> float:
     return 0.35 if "slight" in text else 0.6
+
+
+def _bars_token(raw: str) -> float:
+    words = {"two": 2.0, "three": 3.0, "four": 4.0}
+    key = raw.strip().lower()
+    if key in words:
+        return words[key]
+    return float(key)
 
 
 def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
@@ -325,6 +390,156 @@ def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
             {
                 "plan": "Add a transition into the targeted section.",
                 "intents": [{"type": "AddTransition", "bars": 1.0, **fields}],
+            }
+        )
+
+    reverb_into = _REVERB_INTO.match(text)
+    if reverb_into:
+        fields = _arrangement_fields(reverb_into)
+        return parse_production_plan(
+            {
+                "plan": "Increase reverb into the targeted section.",
+                "intents": [
+                    {
+                        "type": "IncreaseReverbIntoSection",
+                        "target": "last_track",
+                        "amount": 0.6,
+                        "bars": 4.0,
+                        **fields,
+                    }
+                ],
+            }
+        )
+
+    reverb_before = _REVERB_BEFORE.match(text)
+    if reverb_before:
+        fields = _arrangement_fields(reverb_before)
+        bars = _bars_token(reverb_before.group("bars"))
+        return parse_production_plan(
+            {
+                "plan": f"Increase reverb during the last {bars:g} bars before the section.",
+                "intents": [
+                    {
+                        "type": "IncreaseReverbIntoSection",
+                        "target": "last_track",
+                        "amount": 0.6,
+                        "bars": bars,
+                        **fields,
+                    }
+                ],
+            }
+        )
+
+    feedback = _FEEDBACK_RISE.match(text)
+    if feedback:
+        fields = _arrangement_fields(feedback)
+        bars = _bars_token(feedback.group("bars"))
+        intent: dict = {
+            "type": "RiseDelayFeedback",
+            "target": "last_track",
+            "amount": 0.6,
+            "bars": bars,
+        }
+        intent.update(fields)
+        return parse_production_plan(
+            {
+                "plan": f"Raise delay feedback over the last {bars:g} bars.",
+                "intents": [intent],
+            }
+        )
+
+    only_effect = _ONLY_EFFECT.match(text)
+    if only_effect:
+        fields = _arrangement_fields(only_effect)
+        return parse_production_plan(
+            {
+                "plan": "Use the effect only in the targeted section.",
+                "intents": [
+                    {
+                        "type": "RestrictEffectToSection",
+                        "target": "last_track",
+                        "amount": 0.6,
+                        **fields,
+                    }
+                ],
+            }
+        )
+
+    copy_dist = _COPY_FX_DIST.match(text)
+    if copy_dist:
+        source = copy_dist.group(1).strip()
+        target = copy_dist.group(2).strip()
+        return parse_production_plan(
+            {
+                "plan": f"Copy the FX chain from {source} to {target} and add distortion.",
+                "intents": [
+                    {"type": "CopyFxChain", "source": source, "target": target},
+                    {"type": "IncreaseDistortion", "target": target, "amount": 0.35},
+                ],
+            }
+        )
+
+    copy_fx = _COPY_FX.match(text)
+    if copy_fx:
+        source = copy_fx.group(1).strip()
+        target = copy_fx.group(2).strip()
+        return parse_production_plan(
+            {
+                "plan": f"Copy the FX chain from {source} to {target}.",
+                "intents": [{"type": "CopyFxChain", "source": source, "target": target}],
+            }
+        )
+
+    dreamy_distant = _DREAMY_DISTANT.match(text)
+    if dreamy_distant:
+        target = _mix_target_name(dreamy_distant.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Make the {target} dreamier and move it backward in the mix.",
+                "intents": [
+                    {"type": "MakeDreamier", "target": target, "amount": 0.6},
+                    {"type": "MoveInstrumentBackward", "target": target, "amount": 0.6},
+                ],
+            }
+        )
+
+    dreamy = _DREAMY.match(text)
+    if dreamy:
+        target = _mix_target_name(dreamy.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Make the {target} dreamier.",
+                "intents": [{"type": "MakeDreamier", "target": target, "amount": 0.6}],
+            }
+        )
+
+    increase_reverb = _INCREASE_REVERB.match(text)
+    if increase_reverb:
+        target = _mix_target_name(increase_reverb.group(1) or increase_reverb.group(2))
+        return parse_production_plan(
+            {
+                "plan": f"Increase on-track reverb on the {target}.",
+                "intents": [{"type": "IncreaseReverb", "target": target, "amount": 0.6}],
+            }
+        )
+
+    increase_dist = _INCREASE_DISTORTION.match(text)
+    if increase_dist:
+        target = _mix_target_name(increase_dist.group(1) or increase_dist.group(2))
+        return parse_production_plan(
+            {
+                "plan": f"Increase distortion on the {target}.",
+                "intents": [{"type": "IncreaseDistortion", "target": target, "amount": _mix_amount(text)}],
+            }
+        )
+
+    telephone = _TELEPHONE.match(text)
+    if telephone:
+        target = _mix_target_name(telephone.group(1) or telephone.group(2))
+        return parse_production_plan(
+            {
+                "plan": f"Create a telephone effect on the {target}.",
+                "intents": [{"type": "CreateTelephoneEffect", "target": target, "amount": 0.6}],
             }
         )
 

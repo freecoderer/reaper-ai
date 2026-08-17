@@ -41,6 +41,21 @@ enum class CommandType {
   CreateAccompaniment,
   TransformSection,
   ApplyMix,
+  GetInstalledPlugins,
+  GetFxChain,
+  GetFxParameters,
+  InsertFx,
+  RemoveFx,
+  EnableFx,
+  DisableFx,
+  SetFxParameter,
+  ApplySound,
+  GetAutomation,
+  AddAutomationPoint,
+  ApplyEffectAutomation,
+  GetProjectSnapshot,
+  GetSelectedContext,
+  GetSectionContext,
 };
 
 const char* command_type_name(CommandType type);
@@ -205,6 +220,89 @@ struct ApplyMixParams {
   std::string band;
 };
 
+struct GetInstalledPluginsParams {
+  std::string query;
+  std::optional<int> limit;
+};
+
+struct FxSlotParams {
+  std::string track_id;
+  std::string fx_id;
+  std::optional<int> index;
+};
+
+struct InsertFxParams {
+  std::string track_id;
+  std::string name;
+  std::string plugin_id;
+  std::string ident;
+  std::optional<int> index;
+};
+
+struct SetFxParameterParams {
+  std::string track_id;
+  std::string fx_id;
+  std::optional<int> index;
+  std::optional<int> param_index;
+  std::string param_name;
+  std::optional<double> value;
+};
+
+struct ApplySoundParams {
+  std::string intent;
+  std::string track_id;
+  std::string target;
+  std::string source_track_id;
+  std::string source;
+  std::optional<double> amount;
+  std::string plugin;
+};
+
+struct GetAutomationParams {
+  std::string track_id;
+  std::string fx_id;
+  std::optional<int> index;
+  std::optional<int> param_index;
+  std::string param_name;
+};
+
+struct AddAutomationPointParams {
+  std::string track_id;
+  std::string fx_id;
+  std::optional<int> index;
+  std::optional<int> param_index;
+  std::string param_name;
+  TimeSpec time;
+  std::optional<double> value;
+  std::string shape;
+};
+
+struct ApplyEffectAutomationParams {
+  std::string intent;
+  std::string track_id;
+  std::string target;
+  std::string section_id;
+  std::string section_type;
+  std::optional<int> occurrence;
+  TimeSpec time;
+  std::optional<double> amount;
+  std::optional<double> bars;
+  std::string plugin;
+  std::string fx_id;
+  std::string policy;
+};
+
+struct GetProjectSnapshotParams {
+  bool attach_analysis = true;
+  std::optional<int> plugin_limit;
+};
+
+struct GetSectionContextParams {
+  std::string section_id;
+  std::string section_type;
+  std::optional<int> occurrence;
+};
+
 struct CreateChordProgressionParams {
   std::string track_id;
   std::string track_name;
@@ -251,6 +349,16 @@ struct Command {
   CreateAccompanimentParams create_accompaniment;
   TransformSectionParams transform_section;
   ApplyMixParams apply_mix;
+  GetInstalledPluginsParams get_installed_plugins;
+  FxSlotParams fx_slot;
+  InsertFxParams insert_fx;
+  SetFxParameterParams set_fx_parameter;
+  ApplySoundParams apply_sound;
+  GetAutomationParams get_automation;
+  AddAutomationPointParams add_automation_point;
+  ApplyEffectAutomationParams apply_effect_automation;
+  GetProjectSnapshotParams get_project_snapshot;
+  GetSectionContextParams get_section_context;
 };
 
 }  // namespace rpos

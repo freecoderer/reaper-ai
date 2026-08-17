@@ -1,4 +1,4 @@
-"""Production IR: the only LLM-facing planning artifact for Phase 7–13."""
+"""Production IR: the only LLM-facing planning artifact for Phase 7–16. Phase 14 FX commands are Command IR only."""
 
 from __future__ import annotations
 
@@ -29,6 +29,15 @@ ALLOWED_INTENT_TYPES = {
     "MoveInstrumentBackward",
     "MoveInstrumentForward",
     "IncreaseClarity",
+    "MakeDreamier",
+    "MoveBackward",
+    "IncreaseReverb",
+    "IncreaseDistortion",
+    "CreateTelephoneEffect",
+    "CopyFxChain",
+    "IncreaseReverbIntoSection",
+    "RiseDelayFeedback",
+    "RestrictEffectToSection",
     "Undo",
     "Redo",
 }
@@ -53,6 +62,19 @@ _MIX_INTENTS = {
     "MoveInstrumentBackward",
     "MoveInstrumentForward",
     "IncreaseClarity",
+}
+_SOUND_INTENTS = {
+    "MakeDreamier",
+    "MoveBackward",
+    "IncreaseReverb",
+    "IncreaseDistortion",
+    "CreateTelephoneEffect",
+    "CopyFxChain",
+}
+_AUTOMATION_INTENTS = {
+    "IncreaseReverbIntoSection",
+    "RiseDelayFeedback",
+    "RestrictEffectToSection",
 }
 _MIX_BANDS = {"low", "bass", "mud", "boxy", "presence", "high", "air", "treble"}
 
@@ -181,6 +203,87 @@ def _parse_mix_fields(fields: dict[str, Any], intent_type: str) -> dict[str, Any
     return parsed
 
 
+def _parse_sound_fields(fields: dict[str, Any], intent_type: str) -> dict[str, Any]:
+    parsed: dict[str, Any] = {}
+    if "target" in fields and fields["target"] is not None:
+        if not isinstance(fields["target"], str) or not fields["target"].strip():
+            raise UnsupportedIntent(f"{intent_type}.target must be a string.", "INVALID_PLAN")
+        parsed["target"] = fields["target"].strip()
+    if "source" in fields and fields["source"] is not None:
+        if not isinstance(fields["source"], str) or not fields["source"].strip():
+            raise UnsupportedIntent(f"{intent_type}.source must be a string.", "INVALID_PLAN")
+        parsed["source"] = fields["source"].strip()
+    if "amount" in fields and fields["amount"] is not None:
+        amount = fields["amount"]
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            raise UnsupportedIntent(f"{intent_type}.amount must be a number.", "INVALID_PLAN")
+        if not 0.01 <= float(amount) <= 1.0:
+            raise UnsupportedIntent(f"{intent_type}.amount must be between 0.01 and 1.0.", "INVALID_PLAN")
+        parsed["amount"] = float(amount)
+    if "plugin" in fields and fields["plugin"] is not None:
+        if not isinstance(fields["plugin"], str) or not fields["plugin"].strip():
+            raise UnsupportedIntent(f"{intent_type}.plugin must be a string.", "INVALID_PLAN")
+        parsed["plugin"] = fields["plugin"].strip()
+    if intent_type == "CopyFxChain":
+        if "source" not in parsed:
+            raise UnsupportedIntent("CopyFxChain.source is required.", "INVALID_PLAN")
+        if "target" not in parsed:
+            raise UnsupportedIntent("CopyFxChain.target is required.", "INVALID_PLAN")
+    elif "target" not in parsed:
+        raise UnsupportedIntent(f"{intent_type}.target is required.", "INVALID_PLAN")
+    return parsed
+
+
+def _parse_automation_fields(fields: dict[str, Any], intent_type: str) -> dict[str, Any]:
+    parsed: dict[str, Any] = {}
+    if "target" in fields and fields["target"] is not None:
+        if not isinstance(fields["target"], str) or not fields["target"].strip():
+            raise UnsupportedIntent(f"{intent_type}.target must be a string.", "INVALID_PLAN")
+        parsed["target"] = fields["target"].strip()
+    if "sectionId" in fields and fields["sectionId"] is not None:
+        section_id = fields["sectionId"]
+        if not isinstance(section_id, str) or not section_id.startswith("section_") or "\0" in section_id:
+            raise UnsupportedIntent(f"{intent_type}.sectionId must be a section_... identifier.", "INVALID_PLAN")
+        parsed["sectionId"] = section_id
+    if "sectionType" in fields and fields["sectionType"] is not None:
+        if not isinstance(fields["sectionType"], str) or not fields["sectionType"].strip():
+            raise UnsupportedIntent(f"{intent_type}.sectionType must be a string.", "INVALID_PLAN")
+        parsed["sectionType"] = _normalize_section_type_name(fields["sectionType"])
+    if "occurrence" in fields and fields["occurrence"] is not None:
+        occurrence = fields["occurrence"]
+        if occurrence == "last":
+            parsed["occurrence"] = -1
+        elif isinstance(occurrence, bool) or not isinstance(occurrence, (int, float)):
+            raise UnsupportedIntent(f"{intent_type}.occurrence must be -1 (last) or 1-32.", "INVALID_PLAN")
+        else:
+            value = int(occurrence)
+            if value != occurrence or (value != -1 and not 1 <= value <= 32):
+                raise UnsupportedIntent(f"{intent_type}.occurrence must be -1 (last) or 1-32.", "INVALID_PLAN")
+            parsed["occurrence"] = value
+    if "amount" in fields and fields["amount"] is not None:
+        amount = fields["amount"]
+        if not isinstance(amount, (int, float)) or isinstance(amount, bool):
+            raise UnsupportedIntent(f"{intent_type}.amount must be a number.", "INVALID_PLAN")
+        if not 0.01 <= float(amount) <= 1.0:
+            raise UnsupportedIntent(f"{intent_type}.amount must be between 0.01 and 1.0.", "INVALID_PLAN")
+        parsed["amount"] = float(amount)
+    if "bars" in fields and fields["bars"] is not None:
+        bars = fields["bars"]
+        if not isinstance(bars, (int, float)) or isinstance(bars, bool):
+            raise UnsupportedIntent(f"{intent_type}.bars must be a number.", "INVALID_PLAN")
+        if not 0.25 <= float(bars) <= 32.0:
+            raise UnsupportedIntent(f"{intent_type}.bars must be between 0.25 and 32.0.", "INVALID_PLAN")
+        parsed["bars"] = float(bars)
+    if "target" not in parsed:
+        raise UnsupportedIntent(f"{intent_type}.target is required.", "INVALID_PLAN")
+    if intent_type == "RiseDelayFeedback":
+        if "sectionId" not in parsed and "sectionType" not in parsed and "bars" not in parsed:
+            raise UnsupportedIntent("RiseDelayFeedback requires sectionType, sectionId, or bars.", "INVALID_PLAN")
+    elif "sectionId" not in parsed and "sectionType" not in parsed:
+        raise UnsupportedIntent(f"{intent_type} requires sectionId or sectionType.", "INVALID_PLAN")
+    return parsed
+
+
 @dataclass
 class Intent:
     type: str
@@ -297,6 +400,10 @@ def parse_intent(raw: Any) -> Intent:
         fields = _parse_arrangement_fields(fields, intent_type)
     elif intent_type in _MIX_INTENTS:
         fields = _parse_mix_fields(fields, intent_type)
+    elif intent_type in _SOUND_INTENTS:
+        fields = _parse_sound_fields(fields, intent_type)
+    elif intent_type in _AUTOMATION_INTENTS:
+        fields = _parse_automation_fields(fields, intent_type)
     elif intent_type == "MakeQuieter":
         factor = fields.get("factor", 0.5)
         if not isinstance(factor, (int, float)) or isinstance(factor, bool):

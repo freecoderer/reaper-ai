@@ -1,0 +1,3 @@
+# Thin MCP adapter (agent.mcp) uses the Python standard library only.
+# This file exists so bootstrap/deploy can `pip install -r requirements.txt`
+# without pulling a second REAPER stack or an MCP SDK.

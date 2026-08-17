@@ -58,6 +58,16 @@ void parse_time_spec(const json& params, TimeSpec& spec) {
   }
 }
 
+void parse_fx_slot(const json& params, FxSlotParams& slot) {
+  if (params.contains("trackId") && params["trackId"].is_string()) {
+    slot.track_id = params["trackId"].get<std::string>();
+  }
+  if (params.contains("fxId") && params["fxId"].is_string()) {
+    slot.fx_id = params["fxId"].get<std::string>();
+  }
+  slot.index = json_int_field(params, "index");
+}
+
 }  // namespace
 
 DecodeResult parse_command_object(const std::string& request_id, const json& command_json) {
@@ -96,6 +106,7 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
     case CommandType::Play:
     case CommandType::Stop:
     case CommandType::GetHistory:
+    case CommandType::GetSelectedContext:
       return DecodeResult{true, command, {}};
     case CommandType::CreateTrack:
       if (params.contains("name") && params["name"].is_string()) {
@@ -344,6 +355,29 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
         command.transform_section.track_id = params["trackId"].get<std::string>();
       }
       return DecodeResult{true, command, {}};
+    case CommandType::ApplySound:
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.apply_sound.intent = params["intent"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.apply_sound.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("target") && params["target"].is_string()) {
+        command.apply_sound.target = params["target"].get<std::string>();
+      }
+      if (params.contains("sourceTrackId") && params["sourceTrackId"].is_string()) {
+        command.apply_sound.source_track_id = params["sourceTrackId"].get<std::string>();
+      }
+      if (params.contains("source") && params["source"].is_string()) {
+        command.apply_sound.source = params["source"].get<std::string>();
+      }
+      if (params.contains("amount") && params["amount"].is_number()) {
+        command.apply_sound.amount = params["amount"].get<double>();
+      }
+      if (params.contains("plugin") && params["plugin"].is_string()) {
+        command.apply_sound.plugin = params["plugin"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
     case CommandType::ApplyMix:
       if (params.contains("intent") && params["intent"].is_string()) {
         command.apply_mix.intent = params["intent"].get<std::string>();
@@ -378,6 +412,132 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
       if (params.contains("band") && params["band"].is_string()) {
         command.apply_mix.band = params["band"].get<std::string>();
       }
+      return DecodeResult{true, command, {}};
+    case CommandType::GetInstalledPlugins:
+      if (params.contains("query") && params["query"].is_string()) {
+        command.get_installed_plugins.query = params["query"].get<std::string>();
+      }
+      command.get_installed_plugins.limit = json_int_field(params, "limit");
+      return DecodeResult{true, command, {}};
+    case CommandType::GetFxChain:
+    case CommandType::GetFxParameters:
+    case CommandType::RemoveFx:
+    case CommandType::EnableFx:
+    case CommandType::DisableFx:
+      parse_fx_slot(params, command.fx_slot);
+      return DecodeResult{true, command, {}};
+    case CommandType::InsertFx:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.insert_fx.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("name") && params["name"].is_string()) {
+        command.insert_fx.name = params["name"].get<std::string>();
+      }
+      if (params.contains("pluginId") && params["pluginId"].is_string()) {
+        command.insert_fx.plugin_id = params["pluginId"].get<std::string>();
+      }
+      if (params.contains("ident") && params["ident"].is_string()) {
+        command.insert_fx.ident = params["ident"].get<std::string>();
+      }
+      command.insert_fx.index = json_int_field(params, "index");
+      return DecodeResult{true, command, {}};
+    case CommandType::SetFxParameter:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.set_fx_parameter.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("fxId") && params["fxId"].is_string()) {
+        command.set_fx_parameter.fx_id = params["fxId"].get<std::string>();
+      }
+      command.set_fx_parameter.index = json_int_field(params, "index");
+      command.set_fx_parameter.param_index = json_int_field(params, "paramIndex");
+      if (params.contains("paramName") && params["paramName"].is_string()) {
+        command.set_fx_parameter.param_name = params["paramName"].get<std::string>();
+      }
+      if (params.contains("value") && params["value"].is_number()) {
+        command.set_fx_parameter.value = params["value"].get<double>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::GetAutomation:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.get_automation.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("fxId") && params["fxId"].is_string()) {
+        command.get_automation.fx_id = params["fxId"].get<std::string>();
+      }
+      command.get_automation.index = json_int_field(params, "index");
+      command.get_automation.param_index = json_int_field(params, "paramIndex");
+      if (params.contains("paramName") && params["paramName"].is_string()) {
+        command.get_automation.param_name = params["paramName"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::AddAutomationPoint:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.add_automation_point.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("fxId") && params["fxId"].is_string()) {
+        command.add_automation_point.fx_id = params["fxId"].get<std::string>();
+      }
+      command.add_automation_point.index = json_int_field(params, "index");
+      command.add_automation_point.param_index = json_int_field(params, "paramIndex");
+      if (params.contains("paramName") && params["paramName"].is_string()) {
+        command.add_automation_point.param_name = params["paramName"].get<std::string>();
+      }
+      parse_time_spec(params, command.add_automation_point.time);
+      if (params.contains("value") && params["value"].is_number()) {
+        command.add_automation_point.value = params["value"].get<double>();
+      }
+      if (params.contains("shape") && params["shape"].is_string()) {
+        command.add_automation_point.shape = params["shape"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ApplyEffectAutomation:
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.apply_effect_automation.intent = params["intent"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.apply_effect_automation.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("target") && params["target"].is_string()) {
+        command.apply_effect_automation.target = params["target"].get<std::string>();
+      }
+      if (params.contains("sectionId") && params["sectionId"].is_string()) {
+        command.apply_effect_automation.section_id = params["sectionId"].get<std::string>();
+      }
+      if (params.contains("sectionType") && params["sectionType"].is_string()) {
+        command.apply_effect_automation.section_type = params["sectionType"].get<std::string>();
+      }
+      command.apply_effect_automation.occurrence = json_int_field(params, "occurrence");
+      parse_time_spec(params, command.apply_effect_automation.time);
+      if (params.contains("amount") && params["amount"].is_number()) {
+        command.apply_effect_automation.amount = params["amount"].get<double>();
+      }
+      if (params.contains("bars") && params["bars"].is_number()) {
+        command.apply_effect_automation.bars = params["bars"].get<double>();
+      }
+      if (params.contains("plugin") && params["plugin"].is_string()) {
+        command.apply_effect_automation.plugin = params["plugin"].get<std::string>();
+      }
+      if (params.contains("fxId") && params["fxId"].is_string()) {
+        command.apply_effect_automation.fx_id = params["fxId"].get<std::string>();
+      }
+      if (params.contains("policy") && params["policy"].is_string()) {
+        command.apply_effect_automation.policy = params["policy"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::GetProjectSnapshot:
+      if (params.contains("attachAnalysis") && params["attachAnalysis"].is_boolean()) {
+        command.get_project_snapshot.attach_analysis = params["attachAnalysis"].get<bool>();
+      }
+      command.get_project_snapshot.plugin_limit = json_int_field(params, "pluginLimit");
+      return DecodeResult{true, command, {}};
+    case CommandType::GetSectionContext:
+      if (params.contains("sectionId") && params["sectionId"].is_string()) {
+        command.get_section_context.section_id = params["sectionId"].get<std::string>();
+      }
+      if (params.contains("sectionType") && params["sectionType"].is_string()) {
+        command.get_section_context.section_type = params["sectionType"].get<std::string>();
+      }
+      command.get_section_context.occurrence = json_int_field(params, "occurrence");
       return DecodeResult{true, command, {}};
   }
 

@@ -610,6 +610,33 @@ int main() {
 
   {
     const auto decoded = parse_request_line(
+        R"({"requestId":"req_sound","command":{"type":"apply_sound","parameters":{"intent":"make_dreamier","target":"guitar","amount":0.6}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::ApplySound);
+    CHECK(decoded.command.apply_sound.intent == "make_dreamier");
+    CHECK(decoded.command.apply_sound.target == "guitar");
+    CHECK(decoded.command.apply_sound.amount.has_value());
+    CHECK(*decoded.command.apply_sound.amount == 0.6);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_soundcopy","command":{"type":"apply_sound","parameters":{"intent":"copy_fx_chain","source":"Guitar 1","target":"Guitar 2"}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.apply_sound.source == "Guitar 1");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_soundnone","command":{"type":"apply_sound","parameters":{"intent":"make_dreamier"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
         R"({"requestId":"req_mixpan","command":{"type":"apply_mix","parameters":{"intent":"set_pan","trackId":"track_abc","pan":-0.35}}})");
     CHECK(decoded.ok);
     CHECK(validate_command(decoded.command).ok);
@@ -628,6 +655,201 @@ int main() {
         R"({"requestId":"req_mixdream","command":{"type":"apply_mix","parameters":{"intent":"make_dreamier","target":"guitar"}}})");
     CHECK(decoded.ok);
     CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(R"({"requestId":"req_plug","command":{"type":"get_installed_plugins"}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetInstalledPlugins);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_plugq","command":{"type":"get_installed_plugins","parameters":{"query":"ReaEQ","limit":50}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.get_installed_plugins.query == "ReaEQ");
+    CHECK(decoded.command.get_installed_plugins.limit.has_value());
+    CHECK(*decoded.command.get_installed_plugins.limit == 50);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insfx","command":{"type":"insert_fx","parameters":{"trackId":"track_abc","name":"ReaEQ"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::InsertFx);
+    CHECK(decoded.command.insert_fx.track_id == "track_abc");
+    CHECK(decoded.command.insert_fx.name == "ReaEQ");
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insfxbad","command":{"type":"insert_fx","parameters":{"trackId":"track_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_chain","command":{"type":"get_fx_chain","parameters":{"trackId":"track_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetFxChain);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_fxp","command":{"type":"get_fx_parameters","parameters":{"trackId":"track_abc","fxId":"fx_guid"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.fx_slot.fx_id == "fx_guid");
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_fxpnone","command":{"type":"get_fx_parameters","parameters":{"trackId":"track_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_setfx","command":{"type":"set_fx_parameter","parameters":{"trackId":"track_abc","index":0,"paramName":"Gain","value":0.25}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::SetFxParameter);
+    CHECK(decoded.command.set_fx_parameter.param_name == "Gain");
+    CHECK(decoded.command.set_fx_parameter.value.has_value());
+    CHECK(*decoded.command.set_fx_parameter.value == 0.25);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_enfx","command":{"type":"enable_fx","parameters":{"trackId":"track_abc","index":0}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_rmfx","command":{"type":"remove_fx","parameters":{"trackId":"track_abc","fxId":"fx_guid"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::RemoveFx);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_auto","command":{"type":"apply_effect_automation","parameters":{"intent":"increase_reverb","target":"guitar","start":{"bar":1,"beat":1,"tick":0},"lengthBars":4}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::ApplyEffectAutomation);
+    CHECK(decoded.command.apply_effect_automation.intent == "increase_reverb");
+    CHECK(decoded.command.apply_effect_automation.target == "guitar");
+    CHECK(decoded.command.apply_effect_automation.time.start.bar.has_value());
+    CHECK(*decoded.command.apply_effect_automation.time.start.bar == 1);
+    CHECK(decoded.command.apply_effect_automation.time.length_bars.has_value());
+    CHECK(*decoded.command.apply_effect_automation.time.length_bars == 4.0);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_autochorus","command":{"type":"apply_effect_automation","parameters":{"intent":"increase_reverb","trackId":"track_abc","sectionType":"chorus","amount":0.6}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.apply_effect_automation.section_type == "chorus");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_autofb","command":{"type":"apply_effect_automation","parameters":{"intent":"rise_feedback","target":"guitar","bars":2}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_autogate","command":{"type":"apply_effect_automation","parameters":{"intent":"only_in_section","target":"guitar","sectionType":"bridge"}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_autonone","command":{"type":"apply_effect_automation","parameters":{"intent":"increase_reverb","target":"guitar"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_getauto","command":{"type":"get_automation","parameters":{"trackId":"track_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetAutomation);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_addpt","command":{"type":"add_automation_point","parameters":{"trackId":"track_abc","fxId":"fx_slot","paramIndex":0,"startSeconds":1.0,"value":0.4}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::AddAutomationPoint);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.add_automation_point.value.has_value());
+    CHECK(*decoded.command.add_automation_point.value == 0.4);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_snap","command":{"type":"get_project_snapshot","parameters":{"attachAnalysis":false,"pluginLimit":32}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetProjectSnapshot);
+    CHECK(decoded.command.get_project_snapshot.attach_analysis == false);
+    CHECK(decoded.command.get_project_snapshot.plugin_limit.has_value());
+    CHECK(*decoded.command.get_project_snapshot.plugin_limit == 32);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_selctx","command":{"type":"get_selected_context"}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetSelectedContext);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_secctx","command":{"type":"get_section_context","parameters":{"sectionType":"chorus","occurrence":2}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetSectionContext);
+    CHECK(decoded.command.get_section_context.section_type == "chorus");
+    CHECK(decoded.command.get_section_context.occurrence.has_value());
+    CHECK(*decoded.command.get_section_context.occurrence == 2);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_secnone","command":{"type":"get_section_context","parameters":{}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_addptbad","command":{"type":"add_automation_point","parameters":{"trackId":"track_abc","fxId":"fx_slot","paramIndex":0,"startSeconds":1.0,"value":1.5}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_fxref","command":{"type":"execute_transaction","parameters":{"instruction":"Insert ReaEQ","commands":[{"type":"create_track","parameters":{"name":"FX"}},{"type":"insert_fx","parameters":{"trackId":"$0.trackId","name":"ReaEQ"}},{"type":"set_fx_parameter","parameters":{"trackId":"$0.trackId","fxId":"$1.fxId","paramIndex":0,"value":0.2}}]}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
   }
 
   std::printf("protocol_tests: ok\n");

@@ -9,6 +9,7 @@
 
 #include <cctype>
 #include <utility>
+#include <vector>
 
 namespace rpos {
 namespace {
@@ -176,6 +177,25 @@ std::optional<ItemInfo> first_selected_item() {
     return std::nullopt;
   }
   return find_item_info(make_item_id(item));
+}
+
+std::vector<ItemInfo> list_selected_items() {
+  std::vector<ItemInfo> items;
+  if (!CountSelectedMediaItems || !GetSelectedMediaItem) {
+    return items;
+  }
+  const int count = CountSelectedMediaItems(nullptr);
+  items.reserve(static_cast<std::size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    MediaItem* item = GetSelectedMediaItem(nullptr, i);
+    if (!item) {
+      continue;
+    }
+    if (auto info = find_item_info(make_item_id(item))) {
+      items.push_back(*info);
+    }
+  }
+  return items;
 }
 
 std::optional<ItemInfo> first_item_on_selected_track() {

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(reaper_production_os VERSION 0.12.0 LANGUAGES CXX)
+project(reaper_production_os VERSION 0.16.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -69,6 +69,10 @@ add_library(reaper_os_protocol STATIC
   src/production/accompaniment.cpp
   src/production/arrangement.cpp
   src/production/mixing.cpp
+  src/production/sound_design.cpp
+  src/production/automation.cpp
+  src/plugins/capabilities.cpp
+  src/state/context.cpp
 )
 target_include_directories(reaper_os_protocol PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(reaper_os_protocol PUBLIC nlohmann_json::nlohmann_json)
@@ -89,11 +93,13 @@ add_library(reaper_production_os SHARED
   src/reaper/midi.cpp
   src/reaper/audio.cpp
   src/reaper/fx.cpp
+  src/reaper/automation.cpp
   src/reaper/sends.cpp
   src/reaper/sections.cpp
   src/timeline/reaper_map.cpp
   src/state/inspector.cpp
   src/state/analyze.cpp
+  src/state/snapshot.cpp
   src/transactions/history.cpp
   src/utility/uuid.cpp
 )
@@ -227,3 +233,39 @@ if(MSVC)
   target_compile_options(mixing_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME mixing_tests COMMAND mixing_tests)
+
+add_executable(plugin_tests tests/unit/test_plugins.cpp)
+target_link_libraries(plugin_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET plugin_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(plugin_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME plugin_tests COMMAND plugin_tests)
+
+add_executable(sound_design_tests tests/unit/test_sound_design.cpp)
+target_link_libraries(sound_design_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET sound_design_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(sound_design_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME sound_design_tests COMMAND sound_design_tests)
+
+add_executable(automation_tests tests/unit/test_automation.cpp)
+target_link_libraries(automation_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET automation_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(automation_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME automation_tests COMMAND automation_tests)
+
+add_executable(snapshot_tests tests/unit/test_snapshot_context.cpp)
+target_link_libraries(snapshot_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET snapshot_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(snapshot_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME snapshot_tests COMMAND snapshot_tests)
