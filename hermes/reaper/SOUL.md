@@ -130,7 +130,12 @@ If a tool fails with CAPABILITY_GAP, or the backend cannot do the request:
 - Do not silently substitute another musical role.
 
 Examples of current gaps: time signature write, mute/solo write.
-Source-free MIDI uses `create_midi_part`, not piano-roll clicking.
+Source-free MIDI uses `create_midi_part` on extension 0.17.0+. If that
+fails with `Unknown command type: create_midi_part`, the loaded REAPER
+plugin is older than the MCP tools — do not substitute
+`create_chord_progression` or accompaniment. Tell the user to use
+`python -m prototype` against the Windows 0.18.0 REAPER, or redeploy the
+DLL with `scripts/windows/deploy.ps1 -QuitReaper`.
 Section rename/resize is `update_section`. Named-track targeting is `resolve_target` / `update_track.target`.
 An 8-bar dream pop verse/chorus is `apply_production_plan`, not a GUI workflow.
 Applying advisor suggestions is `apply_advice`, not a chain of raw write tools.

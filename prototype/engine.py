@@ -13,6 +13,7 @@ RequestFn = Callable[[str, dict[str, Any] | None], dict[str, Any]]
 ProgressFn = Callable[[str], None]
 
 TRACK_NAME = "Prototype Melody"
+FUNKY_TRACK_NAME = "Funky Guitar Melody"
 INSTRUMENT_NAMES = (
     "ReaSynth",
     "VSTi: ReaSynth (Cockos)",
@@ -200,16 +201,18 @@ def _ensure_track_and_item(
     snapshot: dict[str, Any],
     bars: int,
     progress: ProgressFn | None,
+    *,
+    track_name: str,
 ) -> tuple[str, str, dict[str, Any]]:
     stored = load_session()
     track = None
-    if stored:
+    if stored and str(stored.get("trackName") or "") == track_name:
         track = _find_track(snapshot, track_id=str(stored.get("trackId") or ""))
     if track is None:
-        track = _find_track(snapshot, name=TRACK_NAME)
+        track = _find_track(snapshot, name=track_name)
     if track is None:
-        _progress(progress, "Creating MIDI track...")
-        created = _require(request_fn, "create_track", {"name": TRACK_NAME})
+        _progress(progress, f"Creating MIDI track '{track_name}'...")
+        created = _require(request_fn, "create_track", {"name": track_name})
         track_id = str(created.get("trackId") or created.get("id") or "")
         if not track_id:
             raise PrototypeError("create_track did not return trackId", layer="reaper:create_track", payload=created)
@@ -283,14 +286,21 @@ def _create(
     _progress(progress, "Interpreting musical request...")
     _progress(
         progress,
-        f"Setting tempo to {req.tempo_bpm:g} BPM, {req.key_root} {req.mode}, {req.bars} bars...",
+        f"Key {req.key_root} {req.mode}, {req.bars} bars"
+        + (f", tempo {req.tempo_bpm:g} BPM" if req.tempo_explicit else "")
+        + "...",
     )
-    _require(request_fn, "set_tempo", {"bpm": float(req.tempo_bpm)})
-    _progress(progress, f"Planning {req.bars}-bar phrase...")
-    notes = generate_melody(key_pc=req.key_pc, bars=req.bars, density=req.density)
+    if req.tempo_explicit:
+        _progress(progress, f"Setting tempo to {req.tempo_bpm:g} BPM...")
+        _require(request_fn, "set_tempo", {"bpm": float(req.tempo_bpm)})
+    _progress(progress, f"Planning {req.bars}-bar {req.style.replace('_', ' ')} phrase...")
+    notes = generate_melody(key_pc=req.key_pc, bars=req.bars, density=req.density, style=req.style)
     _progress(progress, "Generating melody...")
     snapshot = _require(request_fn, "get_project_state")
-    track_id, item_id, track = _ensure_track_and_item(request_fn, snapshot, req.bars, progress)
+    track_name = req.track_name or TRACK_NAME
+    track_id, item_id, track = _ensure_track_and_item(
+        request_fn, snapshot, req.bars, progress, track_name=track_name
+    )
     _clear_notes(request_fn, item_id)
     _write_notes(request_fn, item_id, notes, progress)
     snapshot = _require(request_fn, "get_project_state")
@@ -304,7 +314,7 @@ def _create(
             layer="midi",
             payload=listed,
         )
-    payload = _store(req, track_id, item_id, notes, instrument, live_count)
+    payload = _store(req, track_id, item_id, notes, instrument, live_count, track_name=track_name)
     _progress(progress, "Ready.")
     if play:
         payload["transport"] = _play(request_fn, progress)
@@ -325,7 +335,7 @@ def _edit(
     if stored:
         track = _find_track(snapshot, track_id=str(stored.get("trackId") or ""))
     if track is None:
-        track = _find_track(snapshot, name=TRACK_NAME)
+        track = _find_track(snapshot, name=str((stored or {}).get("trackName") or TRACK_NAME))
     if track is None:
         raise PrototypeError(
             "No prototype melody in the project yet. Create one first.",
@@ -357,7 +367,13 @@ def _edit(
         notes = simplify_melody(current, bars=bars)
     else:
         _progress(progress, "Keeping bars 1–2, rewriting bars 3–8...")
-        notes = rewrite_tail(current, keep_bars=2, key_pc=key_pc, bars=bars)
+        notes = rewrite_tail(
+            current,
+            keep_bars=2,
+            key_pc=key_pc,
+            bars=bars,
+            style=str((stored or {}).get("style") or "melancholic"),
+        )
     _clear_notes(request_fn, item_id)
     _write_notes(request_fn, item_id, notes, progress)
     instrument = {
@@ -374,9 +390,19 @@ def _edit(
         bars=bars,
         density="sparse" if kind == "simplify" else str((stored or {}).get("density") or "sparse"),
         mood=str((stored or {}).get("mood") or req.mood),
+        style=str((stored or {}).get("style") or req.style),
+        track_name=str((stored or {}).get("trackName") or TRACK_NAME),
         raw=req.raw,
     )
-    payload = _store(spec, track_id, item_id, notes, instrument, len(listed.get("notes") or []))
+    payload = _store(
+        spec,
+        track_id,
+        item_id,
+        notes,
+        instrument,
+        len(listed.get("notes") or []),
+        track_name=spec.track_name,
+    )
     payload["edit"] = kind
     payload["previousNoteCount"] = len(current)
     _progress(progress, "Ready.")
@@ -392,11 +418,13 @@ def _store(
     notes: list[MelodyNote],
     instrument: dict[str, Any],
     live_count: int,
+    *,
+    track_name: str,
 ) -> dict[str, Any]:
     payload = {
         "trackId": track_id,
         "itemId": item_id,
-        "trackName": TRACK_NAME,
+        "trackName": track_name,
         "tempoBpm": req.tempo_bpm,
         "keyRoot": req.key_root,
         "mode": req.mode,
@@ -404,6 +432,7 @@ def _store(
         "bars": req.bars,
         "density": req.density,
         "mood": req.mood,
+        "style": req.style,
         "instrument": instrument.get("name"),
         "fxId": instrument.get("fxId"),
         "noteCount": live_count,

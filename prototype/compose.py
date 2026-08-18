@@ -43,6 +43,53 @@ _TAIL_REWRITE: tuple[tuple[float, float, int, int], ...] = (
     (28.0, 2.0, 57, 78),  # A3 held into the last bar
 )
 
+# Steve Lacy-ish: A minor pentatonic, 16th guitar stabs, off-beat entries, air on 1 and 3.
+_FUNKY: tuple[tuple[float, float, int, int], ...] = (
+    (0.75, 0.25, 69, 90),   # A4 late on beat 1
+    (1.50, 0.25, 67, 78),   # G4
+    (1.75, 0.25, 64, 86),   # E4
+    (3.25, 0.25, 60, 74),   # C4 after a hole
+    (3.50, 0.25, 64, 82),
+    (4.50, 0.25, 69, 88),
+    (5.00, 0.50, 72, 92),   # C5
+    (6.75, 0.25, 69, 76),
+    (7.50, 0.25, 67, 70),
+    (8.75, 0.25, 69, 90),   # motif repeat
+    (9.50, 0.25, 67, 78),
+    (9.75, 0.25, 64, 86),
+    (11.25, 0.25, 62, 74),  # D4 variation
+    (11.50, 0.25, 64, 80),
+    (12.50, 0.25, 69, 84),
+    (13.00, 0.50, 67, 80),
+    (14.75, 0.25, 60, 72),
+    (16.75, 0.25, 72, 90),  # answer, more air
+    (17.50, 0.25, 74, 82),  # D5
+    (19.25, 0.50, 69, 86),
+    (22.50, 0.25, 64, 68),
+    (24.75, 0.25, 69, 90),  # hook return
+    (25.50, 0.25, 67, 80),
+    (25.75, 0.25, 64, 84),
+    (27.25, 0.25, 60, 72),
+    (29.50, 0.25, 57, 94),  # A3 off-beat land
+    (31.00, 0.50, 57, 70),
+)
+
+_FUNKY_TAIL: tuple[tuple[float, float, int, int], ...] = (
+    (8.75, 0.25, 72, 88),
+    (9.50, 0.25, 69, 80),
+    (9.75, 0.25, 67, 84),
+    (11.50, 0.25, 64, 76),
+    (12.75, 0.25, 69, 86),
+    (14.50, 0.50, 60, 78),
+    (16.75, 0.25, 67, 82),
+    (19.25, 0.25, 64, 74),
+    (21.50, 0.25, 62, 70),
+    (24.50, 0.25, 69, 88),
+    (25.75, 0.25, 64, 80),
+    (29.50, 0.25, 57, 92),
+    (31.00, 0.50, 57, 72),
+)
+
 
 @dataclass(frozen=True)
 class MelodyNote:
@@ -79,9 +126,10 @@ def transpose_from_a_minor(key_pc: int) -> int:
     return int(key_pc) - A_MINOR_PC
 
 
-def generate_melody(*, key_pc: int = 9, bars: int = 8, density: str = "sparse") -> list[MelodyNote]:
+def generate_melody(*, key_pc: int = 9, bars: int = 8, density: str = "sparse", style: str = "melancholic") -> list[MelodyNote]:
     shift = transpose_from_a_minor(key_pc)
-    notes = _from_rows(_TEMPLATE, shift)
+    template = _FUNKY if style == "funky_guitar" else _TEMPLATE
+    notes = _from_rows(template, shift)
     total = max(1, int(bars)) * QN_PER_BAR
     if bars != TEMPLATE_BARS:
         tiled: list[MelodyNote] = []
@@ -96,7 +144,7 @@ def generate_melody(*, key_pc: int = 9, bars: int = 8, density: str = "sparse") 
             offset += TEMPLATE_BARS * QN_PER_BAR
         notes = tiled
     notes = [note for note in notes if note.start_qn < total - 0.05]
-    if density == "dense":
+    if density == "dense" and style != "funky_guitar":
         extra = []
         for note in notes:
             if note.length_qn >= 1.5:
@@ -134,13 +182,14 @@ def simplify_melody(notes: list[MelodyNote], *, bars: int = 8) -> list[MelodyNot
     return out
 
 
-def rewrite_tail(notes: list[MelodyNote], *, keep_bars: int = 2, key_pc: int = 9, bars: int = 8) -> list[MelodyNote]:
+def rewrite_tail(notes: list[MelodyNote], *, keep_bars: int = 2, key_pc: int = 9, bars: int = 8, style: str = "melancholic") -> list[MelodyNote]:
     cutoff = keep_bars * QN_PER_BAR
     head = [note for note in notes if note.start_qn < cutoff - 1e-6]
     shift = transpose_from_a_minor(key_pc)
+    rows = _FUNKY_TAIL if style == "funky_guitar" else _TAIL_REWRITE
     tail = [
         note
-        for note in _from_rows(_TAIL_REWRITE, shift)
+        for note in _from_rows(rows, shift)
         if note.start_qn >= cutoff - 1e-6 and note.start_qn < bars * QN_PER_BAR
     ]
     if not tail:

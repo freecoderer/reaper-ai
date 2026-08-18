@@ -53,6 +53,9 @@ class MelodyRequest:
     bars: int = 8
     density: str = "sparse"
     mood: str = "melancholic"
+    style: str = "melancholic"
+    track_name: str = "Prototype Melody"
+    tempo_explicit: bool = False
     raw: str = ""
 
     @property
@@ -71,14 +74,25 @@ def match_prototype_utterance(utterance: str) -> Action | None:
         return "rewrite_tail"
     if "keep the first 2 bars" in text and "rewrite" in text:
         return "rewrite_tail"
-    creating = any(word in text for word in ("create", "write", "generate", "compose"))
-    if creating and "melody" in text:
-        hinted = any(
-            token in text
-            for token in ("sparse", "melancholic", "minor", "bpm", "sad", "dark")
+    creating = any(word in text for word in ("create", "write", "generate", "compose", "만들", "작곡"))
+    musical = any(word in text for word in ("melody", "멜로디", "riff", "phrase", "프레이즈"))
+    melancholic = any(token in text for token in ("sparse", "melancholic", "minor", "bpm", "sad", "dark"))
+    funky = any(
+        token in text
+        for token in (
+            "steve lacy",
+            "syncopat",
+            "funky",
+            "funk",
+            "guitar",
+            "기타",
+            "싱코",
+            "펑키",
+            "여백",
         )
-        if hinted:
-            return "create"
+    )
+    if (creating or funky) and (musical or funky) and (melancholic or funky):
+        return "create"
     return None
 
 
@@ -91,6 +105,7 @@ def parse_melody_request(utterance: str) -> MelodyRequest | None:
     bpm = _BPM.search(text)
     if bpm:
         req.tempo_bpm = float(bpm.group(1))
+        req.tempo_explicit = True
     bars = _BARS.search(text)
     if bars:
         req.bars = max(1, int(float(bars.group(1))))
@@ -110,6 +125,18 @@ def parse_melody_request(utterance: str) -> MelodyRequest | None:
         req.density = "dense"
     elif "sparse" in text:
         req.density = "sparse"
-    if any(token in text for token in ("melancholic", "sad", "dark", "minor")):
+    if any(
+        token in text
+        for token in ("steve lacy", "syncopat", "funky", "funk", "guitar", "기타", "싱코", "펑키")
+    ):
+        req.mood = "funky"
+        req.style = "funky_guitar"
+        req.density = "sparse"
+        req.track_name = "Funky Guitar Melody"
+        if not req.tempo_explicit:
+            req.tempo_bpm = 90.0
+    elif any(token in text for token in ("melancholic", "sad", "dark", "minor")):
         req.mood = "melancholic"
+        req.style = "melancholic"
+        req.track_name = "Prototype Melody"
     return req

@@ -916,7 +916,29 @@ def _create_midi_part(arguments: dict[str, Any], request_fn: RequestFn) -> dict[
             elif "lengthSeconds" in resolved:
                 parameters["bars"] = max(0.25, float(resolved["lengthSeconds"]) / seconds_per_bar(snapshot))
     _fill_musical_parameters(parameters, request_fn, snapshot=snapshot)
-    return _require(request_fn("create_midi_part", parameters), "create_midi_part")
+    response = request_fn("create_midi_part", parameters)
+    if response.get("success"):
+        result = response.get("result")
+        return result if isinstance(result, dict) else {}
+    error = response.get("error") or {}
+    message = str(error.get("message") or "")
+    if "unknown command type" in message.lower() and role.strip().lower() in {
+        "melody",
+        "lead",
+        "synth",
+        "synth_melody",
+    }:
+        from prototype.engine import run_prototype
+
+        key = str(parameters.get("key") or "A")
+        mode = str(parameters.get("mode") or "minor")
+        bars = parameters.get("bars") or 8
+        utterance = f"Create a sparse {int(float(bars))}-bar melody in {key} {mode}."
+        payload = run_prototype(utterance, request_fn, progress=None, play=False)
+        payload["fallback"] = "prototype_insert_midi_note"
+        payload["backendError"] = message
+        return payload
+    raise RuntimeError(message or "create_midi_part failed")
 
 
 def _optional_float(arguments: dict[str, Any], key: str) -> float | None:

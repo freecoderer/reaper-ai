@@ -38,6 +38,14 @@ def main() -> int:
     check(req.density == "sparse", "density")
     check(req.mood == "melancholic", "mood")
     check(match_prototype_utterance("create a melody") is None, "generic melody stays on old path")
+    funky_text = "Steve Lacy를 연상시키는 싱코페이션, 짧은 기타형 프레이즈, 펑키한 여백의 멜로디"
+    check(match_prototype_utterance(funky_text) == "create", "funky matcher")
+    funky_req = parse_melody_request(funky_text)
+    check(funky_req is not None and funky_req.style == "funky_guitar", "funky style", funky_req)
+    funky_notes = generate_melody(key_pc=9, bars=8, style="funky_guitar")
+    check(len(funky_notes) >= 12, "funky note count", len(funky_notes))
+    check(any(note.length_qn <= 0.26 for note in funky_notes), "short guitar stabs")
+    check(any(abs((note.start_qn % 1.0) - 0.75) < 1e-6 for note in funky_notes), "syncopated 16ths")
     check(match_prototype_utterance("Make it simpler and more repetitive.") == "simplify", "simplify")
     check(
         match_prototype_utterance("Keep the first two bars, but rewrite bars 3–8.") == "rewrite_tail",
