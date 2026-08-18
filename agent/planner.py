@@ -43,6 +43,15 @@ _BASS = re.compile(
     r"(?:\s+that\s+fit(?:s)?\s+(?:this|it))?$",
     re.IGNORECASE,
 )
+_MIDI_PART = re.compile(
+    r"^(?:please\s+)?(?:create|write|add|generate)(?:\s+an|\s+a)?"
+    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?\s+"
+    r"(?:dream[\s-]?pop\s+)"
+    r"(?:synth\s+)?"
+    r"(melody|bass(?:line)?|chords?|arpeggio|pad|counter[\s-]?melody)"
+    r"(?:\s+midi)?(?:\s+part)?$",
+    re.IGNORECASE,
+)
 _ORDINAL = r"(?P<ordinal>first|second|third|fourth|last|1st|2nd|3rd|4th)"
 _SECTION = r"(?P<section>intro|verse|pre-chorus|prechorus|pre chorus|pre_chorus|chorus|bridge|outro)"
 _BIGGER = re.compile(
@@ -308,6 +317,27 @@ def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
 
     if _UNDO.match(text):
         return parse_production_plan({"plan": "Undo the last change.", "intents": [{"type": "Undo"}]})
+
+    midi_part = _MIDI_PART.match(text)
+    if midi_part:
+        role_raw = midi_part.group(2).lower().replace("-", "_").replace(" ", "_")
+        role = {
+            "bassline": "bass",
+            "chord": "chords",
+            "chords": "chords",
+            "countermelody": "counter_melody",
+            "counter_melody": "counter_melody",
+        }.get(role_raw, role_raw)
+        intent: dict = {"type": "CreateMidiPart", "role": role, "style": "dream_pop"}
+        bars = midi_part.group(1)
+        if bars:
+            intent["bars"] = float(bars)
+        return parse_production_plan(
+            {
+                "plan": f"Create a source-free dream pop {role} MIDI part.",
+                "intents": [intent],
+            }
+        )
 
     if _DRUMS_AND_BASS.match(text):
         return parse_production_plan(

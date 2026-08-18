@@ -39,6 +39,7 @@ enum class CommandType {
   SelectItem,
   CreateAudioItem,
   CreateAccompaniment,
+  CreateMidiPart,
   TransformSection,
   ApplyMix,
   GetInstalledPlugins,
@@ -195,6 +196,20 @@ struct CreateAccompanimentParams {
   std::string track_name;
 };
 
+struct CreateMidiPartParams {
+  std::string role;
+  std::string style;
+  std::string track_id;
+  std::string track_name;
+  std::string key;
+  std::string mode;
+  std::vector<std::string> progression;
+  std::optional<double> bars;
+  std::optional<int> octave;
+  std::optional<double> density;
+  TimeSpec time;
+};
+
 struct TransformSectionParams {
   std::string transform;
   std::string section_id;
@@ -347,6 +362,7 @@ struct Command {
   SelectItemParams select_item;
   CreateAudioItemParams create_audio_item;
   CreateAccompanimentParams create_accompaniment;
+  CreateMidiPartParams create_midi_part;
   TransformSectionParams transform_section;
   ApplyMixParams apply_mix;
   GetInstalledPluginsParams get_installed_plugins;

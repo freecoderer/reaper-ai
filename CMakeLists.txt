@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(reaper_production_os VERSION 0.16.0 LANGUAGES CXX)
+project(reaper_production_os VERSION 0.17.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -67,6 +67,7 @@ add_library(reaper_os_protocol STATIC
   src/analysis/audio.cpp
   src/analysis/harmony.cpp
   src/production/accompaniment.cpp
+  src/production/midi_part.cpp
   src/production/arrangement.cpp
   src/production/mixing.cpp
   src/production/sound_design.cpp
@@ -215,6 +216,15 @@ if(MSVC)
   target_compile_options(accompaniment_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME accompaniment_tests COMMAND accompaniment_tests)
+
+add_executable(midi_part_tests tests/unit/test_midi_part.cpp)
+target_link_libraries(midi_part_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET midi_part_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(midi_part_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME midi_part_tests COMMAND midi_part_tests)
 
 add_executable(arrangement_tests tests/unit/test_arrangement.cpp)
 target_link_libraries(arrangement_tests PRIVATE reaper_os_protocol)

@@ -5,6 +5,7 @@
 #include "music/progression.h"
 #include "production/accompaniment.h"
 #include "production/arrangement.h"
+#include "production/midi_part.h"
 #include "production/mixing.h"
 #include "production/sound_design.h"
 #include "production/automation.h"
@@ -542,6 +543,43 @@ DecodeResult validate_command(const Command& command) {
       spec.density = command.create_accompaniment.density.value_or(kDefaultAccompanimentDensity);
       spec.track_name = command.create_accompaniment.track_name;
       const std::string error = validate_accompaniment_spec(spec);
+      if (!error.empty()) {
+        return fail(command, error.c_str());
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::CreateMidiPart: {
+      const CreateMidiPartParams& params = command.create_midi_part;
+      if (!params.track_id.empty() && !valid_track_id(params.track_id)) {
+        return fail(command, "create_midi_part.trackId must be a track_... identifier.");
+      }
+      const std::string track_name =
+          params.track_name.empty() ? default_track_name_for_midi_role(params.role) : params.track_name;
+      if (params.track_id.empty() && !valid_track_name(track_name)) {
+        return fail(command, "create_midi_part.trackName must be 1-256 characters without NUL.");
+      }
+      if (length_field_count(params.time) > 0) {
+        return fail(
+            command,
+            "create_midi_part uses bars, not lengthSeconds, lengthBeats, lengthQn, or lengthBars.");
+      }
+      const bool has_start = has_musical_start(params.time) || has_seconds_start(params.time);
+      if (has_start) {
+        if (const char* error = validate_time_spec(params.time, true, false)) {
+          return fail(command, error);
+        }
+      }
+      MidiPartSpec spec;
+      spec.role = params.role;
+      spec.style = params.style.empty() ? kDefaultMidiPartStyle : params.style;
+      spec.key = params.key;
+      spec.mode = params.mode;
+      spec.progression = params.progression;
+      spec.bars = params.bars.value_or(kDefaultMidiPartBars);
+      spec.octave = params.octave;
+      spec.density = params.density;
+      spec.track_name = params.track_name;
+      const std::string error = validate_midi_part_spec(spec);
       if (!error.empty()) {
         return fail(command, error.c_str());
       }

@@ -42,7 +42,7 @@ class FakeReaper:
         if command_type == "ping":
             return {
                 "success": True,
-                "result": {"ok": True, "extension": "reaper_production_os", "version": "0.16.0"},
+                "result": {"ok": True, "extension": "reaper_production_os", "version": "0.17.0"},
             }
         if command_type == "get_project_state":
             return {
@@ -161,7 +161,7 @@ def main() -> int:
     status_code, status = _decode(*dispatch_api(session, "GET", "/api/status"))
     check(status_code == 200, "status http", status)
     check(status.get("connected") is True, "fake reaper connected", status)
-    check(status.get("version") == "0.16.0", "status version", status)
+    check(status.get("version") == "0.17.0", "status version", status)
     check(status.get("project", {}).get("tempo") == 120.0, "status tempo", status)
 
     _, chat = _decode(*dispatch_api(session, "POST", "/api/chat", json.dumps({"utterance": "Set tempo to 92."}).encode()))

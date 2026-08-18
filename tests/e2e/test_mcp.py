@@ -111,6 +111,20 @@ def main() -> int:
         probe = find_track(after_create, track_id)
         if not probe or probe.get("name") != "AI CB00 Track":
             fail("created track missing from snapshot", after_create)
+
+        part = call_write(
+            "create_midi_part",
+            {"role": "melody", "style": "dream_pop", "trackId": track_id, "bars": 4, "key": "C"},
+            request_fn,
+        )
+        if int(part.get("noteCount") or 0) < 1:
+            fail("create_midi_part should insert notes", part)
+        call_write("undo", {}, request_fn)
+        after_part_undo = call_read("get_project_snapshot", {"attachAnalysis": False}, request_fn)
+        leftover = find_track(after_part_undo, track_id)
+        if leftover and leftover.get("items"):
+            fail("undo should remove create_midi_part items", leftover)
+
         pan_before = float(probe.get("pan") or 0.0)
         vol_before = float(probe.get("volume") or 1.0)
 

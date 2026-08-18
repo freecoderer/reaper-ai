@@ -49,8 +49,8 @@ def main() -> int:
     wait_for_server("127.0.0.1", 19847, seconds=10)
     with ReaperClient(timeout=25.0) as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.16.0":
-            fail("extension version should be 0.16.0", ping)
+        if ping.get("version") != "0.17.0":
+            fail("extension version should be 0.17.0", ping)
 
         require(client.request("stop"), "stop")
         first = undo_fingerprint(client)

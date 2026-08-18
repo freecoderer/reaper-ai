@@ -109,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
             "execute_transaction",
             "get_history",
             "create_chord_progression",
+            "create_midi_part",
             "set_tempo",
             "analyze_source",
             "select_item",
@@ -246,6 +247,18 @@ def main(argv: list[str] | None = None) -> int:
         }
         if len(extra) >= 5:
             parameters["trackName"] = extra[4]
+    elif parsed.type == "create_midi_part":
+        if not extra:
+            parser.error("create_midi_part requires role [bars] [key] [mode] [style]")
+        parameters = {"role": extra[0]}
+        if len(extra) >= 2:
+            parameters["bars"] = float(extra[1])
+        if len(extra) >= 3:
+            parameters["key"] = extra[2]
+        if len(extra) >= 4:
+            parameters["mode"] = extra[3]
+        if len(extra) >= 5:
+            parameters["style"] = extra[4]
     elif parsed.type == "set_tempo":
         if len(extra) != 1:
             parser.error("set_tempo requires bpm")

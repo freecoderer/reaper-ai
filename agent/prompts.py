@@ -22,6 +22,16 @@ Allowed intent types:
     "target": "last_track" or a track_... id,
     "trackName": string
   }
+- CreateMidiPart {
+    "role": "melody"|"bass"|"chords"|"arpeggio"|"pad"|"counter_melody",
+    "style": "dream_pop",
+    "key": "C"|"A"|...,
+    "mode": "major"|"minor"|...,
+    "bars": number,
+    "progression": ["I","V","vi","IV"],
+    "target": "last_track" or a track_... id,
+    "trackName": string
+  }
 - MakeQuieter { "target": "last_track" or track_..., "factor": 0.5 }
 - CreateAccompaniment {
     "roles": ["drums"] or ["bass"] or ["drums","bass"],
@@ -63,6 +73,8 @@ Rules:
 - "Make drums that fit this" is CreateAccompaniment with roles ["drums"] and target last_item (or selection).
 - "Add a simple bass that follows this but stays out of the way" is CreateAccompaniment with roles ["bass"].
 - "Give me drums and bass for this" is CreateAccompaniment with roles ["drums","bass"].
+- CreateAccompaniment is source-conditioned drums/bass only. Empty-track or source-free melody/bass/pad/chords/arpeggio is CreateMidiPart (style dream_pop).
+- "Create an 8-bar dream pop melody" / "write a dream pop pad" is CreateMidiPart.
 - "Make the second chorus bigger" is IncreaseSectionEnergy with sectionType chorus and occurrence 2. It must not change other sections.
 - "Duplicate the verse with variation" is DuplicateWithVariation.
 - "Add a layer in the chorus" is AddLayer. "Remove the extra layer from the chorus" is RemoveLayer.

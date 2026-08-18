@@ -66,6 +66,8 @@ const char* command_type_name(CommandType type) {
       return "create_audio_item";
     case CommandType::CreateAccompaniment:
       return "create_accompaniment";
+    case CommandType::CreateMidiPart:
+      return "create_midi_part";
     case CommandType::TransformSection:
       return "transform_section";
     case CommandType::ApplyMix:
@@ -197,6 +199,9 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   }
   if (name == "create_accompaniment") {
     return CommandType::CreateAccompaniment;
+  }
+  if (name == "create_midi_part") {
+    return CommandType::CreateMidiPart;
   }
   if (name == "transform_section") {
     return CommandType::TransformSection;

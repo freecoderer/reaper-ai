@@ -113,6 +113,7 @@ void handle_client(socket_t client) {
         int timeout_ms = kExecuteTimeoutMs;
         if (validated.command.type == CommandType::AnalyzeSource ||
             validated.command.type == CommandType::CreateAccompaniment ||
+            validated.command.type == CommandType::CreateMidiPart ||
             validated.command.type == CommandType::TransformSection ||
             validated.command.type == CommandType::ExecuteTransaction ||
             validated.command.type == CommandType::ApplyMix ||

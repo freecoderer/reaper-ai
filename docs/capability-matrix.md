@@ -1,9 +1,10 @@
 # Capability matrix — Phase 0–16 vs MCP / Hermes
 
-**Version:** 0.16.0  
+**Version:** 0.17.0  
 **Audit date:** 2026-08-18  
 **Scope:** implemented code, not PLAN/README claims.  
-**CB-00:** MCP exposure of selected existing Command IR. Frozen Phase 0–16 C++ was not rewritten.
+**CB-00:** MCP exposure of selected existing Command IR. Frozen Phase 0–16 C++ was not rewritten.  
+**CB-01:** `create_midi_part` source-free MIDI (dream_pop policy) through existing Phase 4 MIDI insert.
 
 Classes:
 
@@ -48,8 +49,8 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Key / scale as project setting | **E** | none | none | Inputs to progression / analysis only |
 | Source analysis | **A** | `analyze_source` | `analyze_selected_midi` / `_audio` | |
 | Source-fit drums / bass | **A** | `create_accompaniment` | `create_accompaniment` | Requires analyzable source |
-| Source-fit keys / harmony / melody | **C** | rejected in C++ | rejected in MCP | CB-01 `create_midi_part` |
-| Source-free MIDI composition | **E** | none | none | CB-01 |
+| Source-fit keys / harmony / melody | **C** | rejected in C++ accompaniment | rejected in accompaniment MCP | Use CB-01 `create_midi_part` |
+| Source-free MIDI composition | **A** | `create_midi_part` | `create_midi_part` | Roles: melody/bass/chords/arpeggio/pad/counter_melody. Style: `dream_pop` |
 | Arrangement transforms | **A** | `transform_section` | `apply_arrangement` | Needs an existing section |
 | Mix intents | **A** | `apply_mix` | `apply_mix` | |
 | Sound design intents | **A** | `apply_sound` | `apply_sound` | |
@@ -60,7 +61,8 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Plugin registry read | **C** | `get_installed_plugins` | snapshot `plugins` | No dedicated MCP tool |
 | Render / mastering / DSP | **E** | none | none | Phases 22–26 |
 
-CB-00 newly moved **B → A**: tempo write, track create, track rename/volume/pan, section create, chord progression.
+CB-00 newly moved **B → A**: tempo write, track create, track rename/volume/pan, section create, chord progression.  
+CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
 
 ---
 
@@ -233,7 +235,22 @@ Planners (`create_chord_progression`, `create_accompaniment`, arrangement) use t
 - **Hermes:** yes
 - **Undo:** `AI: Create chord progression` (track + item + notes)
 - **Tests:** `tests/e2e/test_music.py`
-- **Limitations:** writes block chords, not melody/arp/pad voicings (CB-01)
+- **Limitations:** writes block chords, not melody/arp/pad voicings (`create_midi_part` covers those)
+
+### Source-free MIDI part
+
+- **Class:** A
+- **Implementation:** `src/production/midi_part.cpp`; handler `handle_create_midi_part`
+- **Production IR:** `CreateMidiPart`
+- **Command IR:** `create_midi_part` `{ role, style?, key?, mode?, progression?, bars?, trackId?, trackName? }`
+- **Roles:** `melody`, `bass`, `chords`, `arpeggio`, `pad`, `counter_melody` (aliases: synth/lead → melody, arp → arpeggio)
+- **Style:** `dream_pop` policy (density / motif repetition / complexity / extensions / soft velocity). Not a hardcoded clip. Other styles fail with a capability message.
+- **MCP:** `create_midi_part`
+- **Hermes:** yes
+- **Undo:** `AI: Create MIDI part`
+- **Preconditions:** none. Empty tracks are valid; omitted trackId creates `AI Melody` / `AI Bass` / …
+- **Tests:** `tests/unit/test_midi_part.cpp`, `tests/e2e/test_midi_part.py`, `tests/e2e/test_mcp.py`
+- **Limitations:** first style preset only; CB-03 still owns “second asdf” name resolution
 
 ---
 
@@ -259,7 +276,7 @@ Planners (`create_chord_progression`, `create_accompaniment`, arrangement) use t
 - **MCP:** `create_accompaniment` — **source-conditioned only**; MCP rejects melody/pad/synth/keys/harmony/arpeggio
 - **Preconditions:** analyzable MIDI or audio source (`itemId` / `trackId` / selection). Empty-track bass without a source fails (`NO_SOURCE`). Not general MIDI composition.
 - **Tests:** `tests/e2e/test_accompaniment.py`, `tests/unit/test_mcp.py`
-- **CB-01:** `create_midi_part` for source-free melody/bass/chords/pad/…
+- **Source-free composition:** `create_midi_part` (CB-01, class A) — **implemented** (0.17.0)
 
 ### Mix
 
@@ -324,8 +341,7 @@ Confirmed absent from `src/commands/types.h` and planners:
 - project loop / punch
 - section rename / resize
 - MIDI quantize
-- source-free generative MIDI (`create_midi_part`)
-- accompaniment roles other than drums/bass
+- accompaniment roles other than drums/bass (source-conditioned)
 - project-level key/scale store
 - render, mix-bus analysis, mastering
 - DSP graph / JSFX / audio-reactive FX
@@ -337,7 +353,7 @@ Confirmed absent from `src/commands/types.h` and planners:
 
 Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
 
-Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
 
 Path for every write:
 

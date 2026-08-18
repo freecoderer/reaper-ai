@@ -32,6 +32,7 @@ EXPECTED_TOOLS = {
     "apply_effect_automation",
     "apply_arrangement",
     "create_accompaniment",
+    "create_midi_part",
     "undo",
     "redo",
 }

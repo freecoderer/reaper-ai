@@ -67,6 +67,18 @@ def main() -> int:
     check(params["progression"] == ["I", "V", "vi", "IV"], "default progression", params)
     check(params["trackId"] == "track_piano", "progression uses last track", params)
 
+    plan = match_mvp_utterance("Create an 8-bar dream pop melody.")
+    check(plan is not None, "dream pop melody matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "CreateMidiPart", "midi part intent", plan.to_dict())
+    check(plan.intents[0].fields["role"] == "melody", "midi part role", plan.to_dict())
+    check(plan.intents[0].fields["style"] == "dream_pop", "midi part style", plan.to_dict())
+    check(plan.intents[0].fields["bars"] == 8.0, "midi part bars", plan.to_dict())
+    commands = compile_plan(plan, context, piano_state)
+    check(commands[0]["type"] == "create_midi_part", "midi part command", commands)
+    check(commands[0]["parameters"]["role"] == "melody", "midi part command role", commands[0])
+    check("trackId" not in commands[0]["parameters"], "source-free part creates a new track", commands[0])
+
     plan = match_mvp_utterance("Make it quieter.")
     check(plan is not None, "quieter matcher")
     assert plan is not None

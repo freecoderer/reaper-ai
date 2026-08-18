@@ -166,9 +166,9 @@ Read-only questions must use snapshot/context tools only. If REAPER is unreachab
 
 Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
 
-Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
 
-`create_accompaniment` is source-conditioned drums/bass from an analyzable item. It is not general MIDI composition. Missing writes (time signature, mute/solo, source-free melody) must be reported as capability gaps. Do not use REAPER GUI/computer-use as a fallback.
+`create_accompaniment` is source-conditioned drums/bass from an analyzable item. It is not general MIDI composition. Source-free melody/bass/pad uses `create_midi_part`. Missing writes (time signature, mute/solo) must be reported as capability gaps. Do not use REAPER GUI/computer-use as a fallback.
 
 Inventory: `docs/capability-matrix.md`.
 

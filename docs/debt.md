@@ -37,7 +37,7 @@ Do **not** “clean these up” as a hidden rewrite of working phases. Promote a
 
 20. Audio analysis is onset / BPM / dynamics heuristics on the item buffer. No embeddings, structure, vocal-to-MIDI, or high-quality pitch tracker.
 21. Harmony on audio is weaker than MIDI (MIDI uses note pitch classes). Confidence is not a substitute for a real key detector.
-22. Accompaniment roles are drums + bass (plus limited extras in the planner). Full multi-role / reference-aware generation is later work.
+22. Accompaniment roles are drums + bass (plus limited extras in the planner). Source-free melody/bass/chords/pad/arpeggio/counter_melody is `create_midi_part` (CB-01, dream_pop policy). Additional styles are later work.
 23. PLAN’s `audio_analysis/` tree does not exist; analysis lives in `src/analysis/`. Do not split it solely to match the target tree.
 
 ## Persistence and identity

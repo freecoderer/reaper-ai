@@ -64,7 +64,7 @@ Result:
 {
   "ok": true,
   "extension": "reaper_production_os",
-  "version": "0.16.0"
+  "version": "0.17.0"
 }
 ```
 
@@ -254,7 +254,7 @@ Result includes inspector fields plus:
   "readOnly": true,
   "project": {
     "extension": "reaper_production_os",
-    "extensionVersion": "0.16.0"
+    "extensionVersion": "0.17.0"
   },
   "selection": {
     "trackIds": [],
@@ -622,6 +622,32 @@ Drum MIDI uses GM percussion pitches (kick 36, snare 38, closed hat 42) on chann
 
 No source → `NO_SOURCE`. Empty take → `EMPTY_ITEM`. Audio read failure → `AUDIO_READ_ERROR`.
 Undo block: `AI: Create accompaniment`. Main-thread timeout is 20s.
+
+### `create_midi_part`
+
+Source-free generative MIDI. Compiles a style policy into notes, then inserts them with the existing Phase 4 MIDI item/note Command IR. Empty tracks are valid. This is not `create_accompaniment` (which still requires an analyzable source and only drums/bass).
+
+First style preset: `dream_pop` (low-medium density, high motif repetition, low-medium rhythmic complexity, chord extensions, soft velocity, medium/high register, smooth voice leading). Style is a parameter/policy set, not a hardcoded clip.
+
+Roles: `melody`, `bass`, `chords`, `arpeggio`, `pad`, `counter_melody`. Aliases: `synth`/`lead` → melody, `arp` → arpeggio, `harmony`/`chord` → chords, `countermelody` → counter_melody.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `role` | string | required. One of the roles above. |
+| `style` | string | optional, default `dream_pop`. Unknown styles fail validation. |
+| `key` | string | optional pitch class, default `C` |
+| `mode` | string | optional, default `major` |
+| `progression` | string[] | optional. Default I–V–vi–IV (major) or i–VI–III–VII (minor) |
+| `bars` | number | optional, default 8, 0.001–10000 |
+| `trackId` | string | optional `track_...`. If omitted, a track is created |
+| `trackName` | string | optional name for a new track |
+| `octave` | int | optional 1–7 |
+| `density` | number | optional 0–1, overrides style density |
+| `start` | object | optional musical start; default bar 1 |
+
+Result includes `role`, `style`, `trackId`, `itemId`, `noteCount`, `harmony`, `notes`. Undo block: `AI: Create MIDI part`. Main-thread timeout is 20s.
 
 ### `transform_section`
 
@@ -1203,7 +1229,7 @@ Connection + compact project summary (no MIDI note dumps).
   "connected": true,
   "executing": false,
   "extension": "reaper_production_os",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "provider": "matcher",
   "project": {
     "tempo": 92.0,

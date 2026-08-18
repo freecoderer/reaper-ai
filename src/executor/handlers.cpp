@@ -8,6 +8,7 @@
 #include "plugins/capabilities.h"
 #include "production/accompaniment.h"
 #include "production/arrangement.h"
+#include "production/midi_part.h"
 #include "production/mixing.h"
 #include "production/sound_design.h"
 #include "production/automation.h"
@@ -809,6 +810,143 @@ Response handle_create_chord_progression(const Command& command) {
         {"lengthBars", spec.bars},
         {"harmony", generated.section.harmony},
         {"instrumentation", generated.section.instrumentation}}},
+  });
+}
+
+Response handle_create_midi_part(const Command& command) {
+  const CreateMidiPartParams& params = command.create_midi_part;
+  TimeSpec time = params.time;
+  if (!time.start.bar.has_value() && !time.start_seconds.has_value()) {
+    time.start.bar = 1;
+    time.start.beat = 1;
+    time.start.tick = 0;
+  }
+  time.length_bars = params.bars.value_or(kDefaultMidiPartBars);
+  auto resolved = resolve_time_range(time);
+  if (!resolved) {
+    return make_error(command.request_id, kErrorReaperApi, "Could not resolve MIDI part time range.");
+  }
+
+  MidiPartSpec spec;
+  spec.role = params.role;
+  spec.style = params.style.empty() ? kDefaultMidiPartStyle : params.style;
+  spec.key = params.key;
+  spec.mode = params.mode;
+  spec.progression = params.progression;
+  spec.bars = params.bars.value_or(kDefaultMidiPartBars);
+  spec.octave = params.octave;
+  spec.density = params.density;
+  spec.track_name = params.track_name;
+
+  MidiPartResult generated;
+  if (!compile_midi_part(spec, &generated)) {
+    const std::string message = generated.error.empty() ? "Could not compile MIDI part." : generated.error;
+    return make_error(command.request_id, kErrorValidation, message);
+  }
+
+  const bool top_level = !undo_group_active();
+  const std::string label = "AI: Create MIDI part";
+  std::optional<TrackInfo> track;
+  std::optional<ItemInfo> item;
+  std::vector<MidiNoteInfo> inserted;
+  bool failed = false;
+  std::string fail_code = kErrorReaperApi;
+  std::string fail_message;
+
+  {
+    UndoBlock undo(label.c_str(), UNDO_STATE_ALL);
+    if (!params.track_id.empty()) {
+      track = find_track_info(params.track_id);
+      if (!track) {
+        failed = true;
+        fail_code = kErrorTrackNotFound;
+        fail_message = "Track does not exist.";
+      }
+    } else {
+      track = insert_named_track(generated.track_name);
+      if (!track) {
+        failed = true;
+        fail_message = "REAPER did not create the track.";
+      }
+    }
+    if (!failed) {
+      item = create_midi_item(track->id, resolved->start_seconds, resolved->length_seconds);
+      if (!item) {
+        failed = true;
+        fail_message = "REAPER did not create the MIDI item.";
+      }
+    }
+    if (!failed) {
+      for (const Note& note : generated.notes) {
+        const double start_qn = resolved->start_qn + note.start_qn;
+        const double start_seconds = project_qn_to_seconds(start_qn);
+        const double end_seconds = project_qn_to_seconds(start_qn + note.length_qn);
+        auto created = insert_midi_note(
+            item->id,
+            note.pitch,
+            note.velocity,
+            note.channel,
+            start_seconds,
+            end_seconds - start_seconds);
+        if (!created) {
+          failed = true;
+          fail_message = "REAPER did not insert a MIDI note.";
+          break;
+        }
+        inserted.push_back(*created);
+      }
+    }
+  }
+
+  if (failed) {
+    if (top_level) {
+      const char* undo_now = current_undo_label();
+      if (undo_now && label == undo_now) {
+        perform_undo();
+      }
+    }
+    return make_error(command.request_id, fail_code, fail_message);
+  }
+
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = "Create MIDI part";
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"create_midi_part"};
+    record.affected_ids = {track->id, item->id};
+    for (const MidiNoteInfo& note : inserted) {
+      record.affected_ids.push_back(note.id);
+    }
+    record_transaction(record);
+  }
+
+  nlohmann::json notes = nlohmann::json::array();
+  for (const MidiNoteInfo& note : inserted) {
+    notes.push_back(note_result(note));
+  }
+  nlohmann::json harmony = nlohmann::json::array();
+  for (const std::string& symbol : generated.harmony) {
+    harmony.push_back(symbol);
+  }
+  return make_ok(command.request_id, {
+      {"role", generated.role},
+      {"style", generated.style},
+      {"trackId", track->id},
+      {"itemId", item->id},
+      {"trackName", track->name},
+      {"noteCount", static_cast<int>(inserted.size())},
+      {"startSeconds", resolved->start_seconds},
+      {"lengthSeconds", resolved->length_seconds},
+      {"bars", spec.bars},
+      {"harmony", std::move(harmony)},
+      {"notes", std::move(notes)},
+      {"phrase",
+       {{"start", musical_json(resolved->start)},
+        {"lengthBars", spec.bars},
+        {"motif", generated.phrase.motif},
+        {"energy", generated.phrase.energy}}},
   });
 }
 
@@ -2750,6 +2888,8 @@ Response execute_command(const Command& command) {
       return handle_select_item(command);
     case CommandType::CreateAudioItem:
       return handle_create_audio_item(command);
+    case CommandType::CreateMidiPart:
+      return handle_create_midi_part(command);
     case CommandType::CreateAccompaniment:
       return handle_create_accompaniment(command);
     case CommandType::TransformSection:

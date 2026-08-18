@@ -329,6 +329,41 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
         command.create_accompaniment.track_name = params["trackName"].get<std::string>();
       }
       return DecodeResult{true, command, {}};
+    case CommandType::CreateMidiPart:
+      if (params.contains("role") && params["role"].is_string()) {
+        command.create_midi_part.role = params["role"].get<std::string>();
+      }
+      if (params.contains("style") && params["style"].is_string()) {
+        command.create_midi_part.style = params["style"].get<std::string>();
+      }
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.create_midi_part.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("trackName") && params["trackName"].is_string()) {
+        command.create_midi_part.track_name = params["trackName"].get<std::string>();
+      }
+      if (params.contains("key") && params["key"].is_string()) {
+        command.create_midi_part.key = params["key"].get<std::string>();
+      }
+      if (params.contains("mode") && params["mode"].is_string()) {
+        command.create_midi_part.mode = params["mode"].get<std::string>();
+      }
+      if (params.contains("progression") && params["progression"].is_array()) {
+        for (const json& item : params["progression"]) {
+          if (item.is_string()) {
+            command.create_midi_part.progression.push_back(item.get<std::string>());
+          }
+        }
+      }
+      if (params.contains("bars") && params["bars"].is_number()) {
+        command.create_midi_part.bars = params["bars"].get<double>();
+      }
+      command.create_midi_part.octave = json_int_field(params, "octave");
+      if (params.contains("density") && params["density"].is_number()) {
+        command.create_midi_part.density = params["density"].get<double>();
+      }
+      parse_time_spec(params, command.create_midi_part.time);
+      return DecodeResult{true, command, {}};
     case CommandType::TransformSection:
       if (params.contains("transform") && params["transform"].is_string()) {
         command.transform_section.transform = params["transform"].get<std::string>();

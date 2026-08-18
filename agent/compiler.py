@@ -11,6 +11,7 @@ ALLOWED_COMMAND_TYPES = {
     "set_tempo",
     "create_track",
     "create_chord_progression",
+    "create_midi_part",
     "create_accompaniment",
     "transform_section",
     "apply_mix",
@@ -247,6 +248,28 @@ def compile_intent(
         elif intent.fields.get("trackName"):
             parameters["trackName"] = str(intent.fields["trackName"])
         return [{"type": "create_chord_progression", "parameters": parameters}]
+    if intent.type == "CreateMidiPart":
+        parameters: dict[str, Any] = {"role": intent.fields["role"]}
+        if intent.fields.get("style"):
+            parameters["style"] = str(intent.fields["style"])
+        if "bars" in intent.fields:
+            parameters["bars"] = float(intent.fields["bars"])
+        if intent.fields.get("key"):
+            parameters["key"] = str(intent.fields["key"])
+        if intent.fields.get("mode"):
+            parameters["mode"] = str(intent.fields["mode"])
+        if intent.fields.get("progression"):
+            parameters["progression"] = list(intent.fields["progression"])
+        if "density" in intent.fields:
+            parameters["density"] = float(intent.fields["density"])
+        target = intent.fields.get("target", intent.fields.get("trackId"))
+        if target:
+            track_id = _resolve_track_id(target, context, project_state, required=False)
+            if track_id:
+                parameters["trackId"] = track_id
+        elif intent.fields.get("trackName"):
+            parameters["trackName"] = str(intent.fields["trackName"])
+        return [{"type": "create_midi_part", "parameters": parameters}]
     if intent.type == "CreateAccompaniment":
         parameters: dict[str, Any] = {"roles": list(intent.fields["roles"])}
         if "density" in intent.fields:

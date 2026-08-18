@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.16.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), and Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 19 yet.** Inserted before Phase 19: capability-closure **CB-00–CB-04**. The current milestone is **CB-00 — Capability Parity & Production Surface Audit**. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
+**Current implementation (version 0.17.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile), CB-00 (capability parity MCP surface), and CB-01 (source-free generative MIDI) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 19 yet.** Inserted before Phase 19: capability-closure **CB-00–CB-04**. The current milestone is **CB-02 — Project Authoring Basics**. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
 
 ## 0. Project Definition
 
@@ -2403,7 +2403,7 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 
 # 29. Development Phases
 
-**Status as of version 0.16.0 (PERSONAL-USE-FIRST):**
+**Status as of version 0.17.0 (PERSONAL-USE-FIRST):**
 
 | Phase | Name | Status |
 | --- | --- | --- |
@@ -2411,9 +2411,9 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | Checkpoint | Freeze Phase 0–16 | **complete** — `docs/architecture.md`, `docs/debt.md` |
 | 17 | Project Snapshot / Context Engine | **complete** (0.16.0) |
 | 18 | Thin MCP Adapter + Linux Hermes remote | **complete** (0.16.0) |
-| CB-00 | Capability Parity & Production Surface Audit | **current** — `docs/capability-matrix.md` |
-| CB-01 | Generative MIDI Composition | future (after CB-00 acceptance) |
-| CB-02 | Project Authoring Basics | future |
+| CB-00 | Capability Parity & Production Surface Audit | **complete** (0.16.0) — `docs/capability-matrix.md` |
+| CB-01 | Generative MIDI Composition | **complete** (0.17.0) |
+| CB-02 | Project Authoring Basics | **current** |
 | CB-03 | Target & Musical Context Resolver | future |
 | CB-04 | Production Macro Layer | future |
 | 19 | Personal AI Advisor | future — **do not start until CB-00–CB-04** |
@@ -3066,15 +3066,15 @@ An MCP client can read compact project context
 
 ## CB-00 — Capability Parity & Production Surface Audit
 
-**Status:** current (on 0.16.0). Does not renumber Phases 0–18. Does not start Phase 19.
+**Status:** complete (0.16.0). Does not renumber Phases 0–18. Does not start Phase 19.
 
 Close the gap between Phase 0–16 core capabilities and what Hermes can actually call. Maintain `docs/capability-matrix.md` from **code**, not from PLAN claims.
 
 Classes: **A** core+MCP, **B** core but MCP missing, **C** partial, **D** intentionally internal, **E** genuinely missing.
 
-High-level MCP only. Prefer `apply_project_settings` over raw `set_tempo` as the agent-facing name. If a backend write does not exist (time signature, mute/solo, source-free melody), report a capability gap. Never fall back to REAPER computer-use, piano-roll clicking, or silently substituting another musical role.
+High-level MCP only. Prefer `apply_project_settings` over raw `set_tempo` as the agent-facing name. If a backend write does not exist (time signature, mute/solo), report a capability gap. Never fall back to REAPER computer-use, piano-roll clicking, or silently substituting another musical role.
 
-`create_accompaniment` = source-conditioned drums/bass from an analyzable MIDI/audio item. Not melody/pad/synth. Not empty-track bass. CB-01 will add `create_midi_part`.
+`create_accompaniment` = source-conditioned drums/bass from an analyzable MIDI/audio item. Not melody/pad/synth. Not empty-track bass. CB-01 added `create_midi_part`.
 
 Acceptance (real snapshot verify, no false success):
 
@@ -3091,13 +3091,11 @@ read project
 
 One user request → one logical undo block.
 
-Do not start CB-01 until this acceptance path passes.
-
 ---
 
 ## CB-01 — Generative MIDI Composition
 
-**Status:** future. Do not implement in the CB-00 session.
+**Status:** complete (0.17.0).
 
 Keep `create_accompaniment` as source-conditioned generation.
 
@@ -3109,7 +3107,7 @@ Uses existing Phase 4 MIDI Command IR after Production IR validation.
 
 ## CB-02 — Project Authoring Basics
 
-**Status:** future.
+**Status:** current.
 
 Reuse CB-00 tools so an empty project can start from natural language: tempo, create/rename tracks, create/update sections, range expressions (`bars 1–8`, `Verse`, `current selection`).
 
@@ -3817,11 +3815,11 @@ CONNECT
 Thin MCP Adapter                   ← Phase 18 complete (0.16.0)
 ↓
 CLOSE
-Capability parity / MCP surface    ← CB-00 current
+Capability parity / MCP surface    ← CB-00 complete
 ↓
-Generative MIDI composition        ← CB-01
+Generative MIDI composition        ← CB-01 complete
 ↓
-Project authoring basics           ← CB-02
+Project authoring basics           ← CB-02 current
 ↓
 Target + musical context resolver  ← CB-03
 ↓
@@ -3885,7 +3883,7 @@ When working on this repository:
 23. Do not modify or rewrite completed Phase 0–16. Do not refactor working systems solely because external projects use another architecture. Bug fixes, missing MCP exposure, and narrowly scoped capability extensions are allowed.
 24. Freeze Phase 0–16 at the architectural checkpoint before starting Phase 17.
 25. If a backend capability is missing, report the gap. Do not use REAPER computer-use, piano-roll clicking, or mouse/keyboard automation as a fallback. Do not silently substitute another musical role.
-26. Do not start Phase 19 until CB-00–CB-04 are done. Do not start CB-01 until CB-00 acceptance passes. Consult `docs/capability-matrix.md` instead of trusting PLAN/README claims about what Hermes can call.
+26. Do not start Phase 19 until CB-00–CB-04 are done. Consult `docs/capability-matrix.md` instead of trusting PLAN/README claims about what Hermes can call.
 27. `create_accompaniment` is source-conditioned drums/bass. Source-free composition is CB-01 `create_midi_part`.
 28. One user-facing write should be one logical undo block. Verify with a new snapshot. Never claim success without inspection.
 
@@ -3893,15 +3891,15 @@ When working on this repository:
 
 # 41. Current Session Goal
 
-**Version:** 0.16.0  
-**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18  
-**Current milestone:** CB-00 — Capability Parity & Production Surface Audit  
-**Do not start:** CB-01, Phase 19  
+**Version:** 0.17.0  
+**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00, CB-01  
+**Current milestone:** CB-02 — Project Authoring Basics  
+**Do not start:** Phase 19  
 **Project mode:** PERSONAL-USE-FIRST
 
-Do not attempt the full roadmap. Do not implement generative MIDI, advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
+Do not attempt the full roadmap. Do not implement advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
 
-Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. CB-00 only adds semantic MCP wrappers over existing Command IR and keeps `docs/capability-matrix.md` honest. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
+Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. CB-00 added semantic MCP wrappers. CB-01 added source-free `create_midi_part` (dream_pop policy). Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
 Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 

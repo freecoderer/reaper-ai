@@ -34,7 +34,7 @@ def check(cond: bool, message: str, payload: object | None = None) -> None:
 def main() -> int:
     names = {tool["name"] for tool in all_tools()}
     check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
-    check(len(names) == 17, "exactly 17 tools", sorted(names))
+    check(len(names) == 18, "exactly 18 tools", sorted(names))
     check("apply_project_settings" in names, "tempo tool", sorted(names))
     check("undo" in names and "redo" in names, "undo/redo tools", sorted(names))
 
@@ -74,6 +74,8 @@ def main() -> int:
             return {"success": True, "result": {"sectionId": "section_1", "name": parameters.get("name")}}
         if command_type == "create_chord_progression":
             return {"success": True, "result": {"key": parameters.get("key"), "progression": parameters.get("progression")}}
+        if command_type == "create_midi_part":
+            return {"success": True, "result": {"role": parameters.get("role"), "style": parameters.get("style") or "dream_pop", "noteCount": 8}}
         if command_type == "undo":
             return {"success": True, "result": {"label": "AI: Set tempo"}}
         return {"success": True, "result": {}}
@@ -144,6 +146,11 @@ def main() -> int:
     except RuntimeError as exc:
         check("CAPABILITY_GAP" in str(exc), "melody gap", str(exc))
         check("source-conditioned" in str(exc).lower(), "melody gap explains source-conditioned", str(exc))
+        check("create_midi_part" in str(exc), "melody gap points at create_midi_part", str(exc))
+
+    part = call_write("create_midi_part", {"role": "melody", "style": "dream_pop", "bars": 8}, fake_request)
+    check(part.get("role") == "melody", "create_midi_part role", part)
+    check(any(row[0] == "create_midi_part" for row in calls), "maps to create_midi_part", calls)
 
     drums = call_write("create_accompaniment", {"roles": ["drums"], "trackId": "track_src"}, fake_request)
     check(isinstance(drums, dict), "drums accompaniment still maps", drums)

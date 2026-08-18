@@ -11,6 +11,7 @@ ALLOWED_INTENT_TYPES = {
     "SetTempo",
     "CreateTrack",
     "CreateChordProgression",
+    "CreateMidiPart",
     "CreateAccompaniment",
     "IncreaseSectionEnergy",
     "DecreaseSectionEnergy",
@@ -365,6 +366,70 @@ def parse_intent(raw: Any) -> Intent:
             if not isinstance(fields["mode"], str) or not fields["mode"].strip():
                 raise UnsupportedIntent("CreateChordProgression.mode must be a string.", "INVALID_PLAN")
             fields["mode"] = fields["mode"].strip()
+    elif intent_type == "CreateMidiPart":
+        role = fields.get("role")
+        if not isinstance(role, str) or not role.strip():
+            raise UnsupportedIntent("CreateMidiPart.role is required.", "INVALID_PLAN")
+        fields["role"] = role.strip().lower().replace("-", "_").replace(" ", "_")
+        if fields["role"] in {"lead", "synth", "synth_melody"}:
+            fields["role"] = "melody"
+        if fields["role"] in {"bassline", "bass_line"}:
+            fields["role"] = "bass"
+        if fields["role"] in {"chord", "harmony"}:
+            fields["role"] = "chords"
+        if fields["role"] == "arp":
+            fields["role"] = "arpeggio"
+        if fields["role"] in {"countermelody", "counter"}:
+            fields["role"] = "counter_melody"
+        if fields["role"] not in {"melody", "bass", "chords", "arpeggio", "pad", "counter_melody"}:
+            raise UnsupportedIntent(
+                "CreateMidiPart.role must be melody, bass, chords, arpeggio, pad, or counter_melody.",
+                "INVALID_PLAN",
+            )
+        if "bars" in fields and fields["bars"] is not None:
+            bars = fields["bars"]
+            if not isinstance(bars, (int, float)) or isinstance(bars, bool) or float(bars) <= 0:
+                raise UnsupportedIntent("CreateMidiPart.bars must be a positive number.", "INVALID_PLAN")
+            fields["bars"] = float(bars)
+        if "style" in fields and fields["style"] is not None:
+            if not isinstance(fields["style"], str) or not fields["style"].strip():
+                raise UnsupportedIntent("CreateMidiPart.style must be a string.", "INVALID_PLAN")
+            fields["style"] = fields["style"].strip()
+        if "key" in fields and fields["key"] is not None:
+            if not isinstance(fields["key"], str) or not fields["key"].strip():
+                raise UnsupportedIntent("CreateMidiPart.key must be a string.", "INVALID_PLAN")
+            fields["key"] = fields["key"].strip()
+        if "mode" in fields and fields["mode"] is not None:
+            if not isinstance(fields["mode"], str) or not fields["mode"].strip():
+                raise UnsupportedIntent("CreateMidiPart.mode must be a string.", "INVALID_PLAN")
+            fields["mode"] = fields["mode"].strip()
+        if "progression" in fields and fields["progression"] is not None:
+            progression = fields["progression"]
+            if not isinstance(progression, list) or not progression or not all(
+                isinstance(item, str) and item.strip() for item in progression
+            ):
+                raise UnsupportedIntent(
+                    "CreateMidiPart.progression must be a non-empty string list.",
+                    "INVALID_PLAN",
+                )
+            fields["progression"] = [item.strip() for item in progression]
+        if "density" in fields and fields["density"] is not None:
+            density = fields["density"]
+            if not isinstance(density, (int, float)) or isinstance(density, bool):
+                raise UnsupportedIntent("CreateMidiPart.density must be a number.", "INVALID_PLAN")
+            if not 0.0 <= float(density) <= 1.0:
+                raise UnsupportedIntent("CreateMidiPart.density must be between 0 and 1.", "INVALID_PLAN")
+            fields["density"] = float(density)
+        if "trackName" in fields and fields["trackName"] is not None:
+            name = fields["trackName"]
+            if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
+                raise UnsupportedIntent("CreateMidiPart.trackName must be 1–256 characters.", "INVALID_PLAN")
+            fields["trackName"] = name.strip()
+        target = fields.get("target", fields.get("trackId"))
+        if target is not None:
+            if not isinstance(target, str) or not target.strip():
+                raise UnsupportedIntent("CreateMidiPart.target must be a string.", "INVALID_PLAN")
+            fields["target"] = target.strip()
     elif intent_type == "CreateAccompaniment":
         roles = fields.get("roles")
         if not isinstance(roles, list) or not roles or not all(isinstance(item, str) and item.strip() for item in roles):

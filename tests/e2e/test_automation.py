@@ -73,8 +73,8 @@ def main() -> int:
 
     with ReaperClient(timeout=25.0) as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.16.0":
-            fail("extension version should be 0.16.0", ping)
+        if ping.get("version") != "0.17.0":
+            fail("extension version should be 0.17.0", ping)
 
         require(client.request("stop"), "stop")
         stale = require(client.request("get_project_state"), "wipe inspect")

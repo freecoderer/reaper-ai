@@ -77,7 +77,7 @@ MCP must not contain a second compiler, validator, executor, undo stack, or REAP
 | Command IR | `127.0.0.1:19847` | UTF-8 JSON + newline, max 1 MiB |
 | Agent HTTP | `127.0.0.1:19848` | JSON API + static UI |
 
-The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, and related heavy commands use 20 s.
+The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `create_midi_part`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, and related heavy commands use 20 s.
 
 Remote Linux MCP must not bind this socket. Windows Tailscale Serve forwards tailnet TCP 19847 to `127.0.0.1:19847`.
 
@@ -123,7 +123,7 @@ Allowlisted types (`src/commands/types.h`):
 
 **Transactions:** `execute_transaction`, `get_history`
 
-**Music / analysis / parts:** `create_chord_progression`, `analyze_source`, `create_accompaniment`, `transform_section`
+**Music / analysis / parts:** `create_chord_progression`, `analyze_source`, `create_accompaniment`, `create_midi_part`, `transform_section`
 
 **Mix / FX / sound / automation:** `apply_mix`, `get_installed_plugins`, `get_fx_chain`, `get_fx_parameters`, `insert_fx`, `remove_fx`, `enable_fx`, `disable_fx`, `set_fx_parameter`, `apply_sound`, `get_automation`, `add_automation_point`, `apply_effect_automation`
 
@@ -142,7 +142,7 @@ Rules:
 
 Allowlisted intents (`agent/schemas.py`) compile only to this Command IR subset (`agent/compiler.py`):
 
-`set_tempo`, `create_track`, `create_chord_progression`, `create_accompaniment`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `set_track_volume`, `undo`, `redo`
+`set_tempo`, `create_track`, `create_chord_progression`, `create_accompaniment`, `create_midi_part`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `set_track_volume`, `undo`, `redo`
 
 Planning order:
 
@@ -190,6 +190,7 @@ Full note lists stay on the snapshot / `get_midi_notes`. Compact `ProjectContext
 | Command | Planner | Live inputs |
 |---|---|---|
 | `create_accompaniment` | `src/production/accompaniment.*` | `analyze_source` groove/harmony |
+| `create_midi_part` | `src/production/midi_part.*` | key/mode/style policy; no source item |
 | `transform_section` | `src/production/arrangement.*` | section range + live MIDI |
 | `apply_mix` | `src/production/mixing.*` | tracks, stock EQ/comp/reverb/send |
 | `apply_sound` | `src/production/sound_design.*` | installed plugins by capability + param roles |
@@ -244,9 +245,10 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 
 **Read:** `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`  
 **Action (Phase 18):** `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement` (`transform_section`), `create_accompaniment`, `undo`, `redo`  
-**Action (CB-00):** `apply_project_settings` (`set_tempo`), `create_track`, `update_track`, `create_section`, `create_chord_progression`
+**Action (CB-00):** `apply_project_settings` (`set_tempo`), `create_track`, `update_track`, `create_section`, `create_chord_progression`  
+**Action (CB-01):** `create_midi_part` (source-free melody/bass/chords/arpeggio/pad/counter_melody, style `dream_pop`)
 
-`create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write, and source-free MIDI composition are not implemented; tools must report the gap rather than using GUI fallback.
+`create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write remain unimplemented; tools must report the gap rather than using GUI fallback.
 
 Inventory: `docs/capability-matrix.md`. Action tools compile through Production IR → Command IR → Validator → Executor, or wrap an existing Command IR type with the same validator/executor. Read tools must not mutate REAPER.
 
@@ -258,8 +260,8 @@ The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The defau
 
 Frozen: Phases 0–16 (control path through effect automation).
 
-Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite).
+Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`.
 
-Not started: CB-01 generative MIDI, CB-02–CB-04, advisor (19), advice→apply→verify (20), snapshot history (21), render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
+Not started: CB-02–CB-04, advisor (19), advice→apply→verify (20), snapshot history (21), render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
 
 Do not implement those as hidden refactors of Phase 0–16.

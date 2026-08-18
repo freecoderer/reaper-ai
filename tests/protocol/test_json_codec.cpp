@@ -562,6 +562,48 @@ int main() {
 
   {
     const auto decoded = parse_request_line(
+        R"({"requestId":"req_part","command":{"type":"create_midi_part","parameters":{"role":"melody","style":"dream_pop","key":"A","mode":"minor","bars":8}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::CreateMidiPart);
+    CHECK(decoded.command.create_midi_part.role == "melody");
+    CHECK(decoded.command.create_midi_part.style == "dream_pop");
+    CHECK(decoded.command.create_midi_part.key == "A");
+    CHECK(decoded.command.create_midi_part.mode == "minor");
+    CHECK(decoded.command.create_midi_part.bars.has_value());
+    CHECK(*decoded.command.create_midi_part.bars == 8.0);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_part_default","command":{"type":"create_midi_part","parameters":{"role":"bass"}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_part_empty","command":{"type":"create_midi_part","parameters":{"role":"melody","trackId":""}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_part_badrole","command":{"type":"create_midi_part","parameters":{"role":"drums"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_part_style","command":{"type":"create_midi_part","parameters":{"role":"melody","style":"shoegaze"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
         R"({"requestId":"req_arr","command":{"type":"transform_section","parameters":{"transform":"increase_energy","sectionType":"chorus","occurrence":2,"amount":0.6}}})");
     CHECK(decoded.ok);
     CHECK(decoded.command.type == rpos::CommandType::TransformSection);

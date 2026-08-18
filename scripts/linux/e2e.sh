@@ -39,6 +39,7 @@ tests=(
   tests/e2e/test_midi.py
   tests/e2e/test_transactions.py
   tests/e2e/test_music.py
+  tests/e2e/test_midi_part.py
   tests/e2e/test_nl.py
   tests/e2e/test_analysis.py
   tests/e2e/test_accompaniment.py

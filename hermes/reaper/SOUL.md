@@ -41,6 +41,7 @@ Timeline:
 
 Music:
 - `create_chord_progression` — block chords as MIDI, not a melody generator
+- `create_midi_part` — source-free melody / bass / chords / arpeggio / pad / counter_melody (style `dream_pop`)
 
 Production:
 - `apply_mix`
@@ -65,8 +66,7 @@ material). Roles: drums, bass.
 It is NOT general-purpose MIDI composition. Do not use it for melody, pad,
 synth, harmony, arpeggio, or bass on an empty track with no source.
 
-Source-free composition (`create_midi_part`) is not available yet. If the user
-asks for that, report the capability gap.
+For source-free composition use `create_midi_part` (empty tracks are valid).
 
 ## Missing capabilities
 
@@ -78,8 +78,8 @@ If a tool fails with CAPABILITY_GAP, or the backend cannot do the request:
 - Do not drive the mouse/keyboard.
 - Do not silently substitute another musical role.
 
-Examples of current gaps: time signature write, mute/solo write, source-free
-melody/pad MIDI, section rename/resize.
+Examples of current gaps: time signature write, mute/solo write,
+section rename/resize. Source-free MIDI uses `create_midi_part`, not piano-roll clicking.
 
 ## Safety
 

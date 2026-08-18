@@ -200,7 +200,7 @@ WRITE_TOOLS = [
             "Roles: drums, bass. "
             "NOT general-purpose MIDI composition. Do not use for melody, pad, synth, "
             "harmony, arpeggio, or bass on an empty track with no source. "
-            "Source-free composition (create_midi_part) is not available yet. "
+            "For source-free composition use create_midi_part. "
             "If the source cannot be analyzed, report the error; do not substitute another role "
             "or click the piano roll."
         ),
@@ -214,6 +214,35 @@ WRITE_TOOLS = [
                 "trackName": {"type": "string"},
             },
             "required": ["roles"],
+        },
+    },
+    {
+        "name": "create_midi_part",
+        "description": (
+            "Source-free generative MIDI composition. Writes melody, bass, chords, arpeggio, "
+            "pad, or counter_melody into an existing or newly created track. Empty tracks are valid. "
+            "Style is a policy preset (currently dream_pop), not a hardcoded clip. "
+            "Does not require an analyzable source item. One undo block."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "role": {
+                    "type": "string",
+                    "description": "melody, bass, chords, arpeggio, pad, or counter_melody.",
+                },
+                "style": {"type": "string", "description": "Policy preset. Currently dream_pop."},
+                "key": {"type": "string"},
+                "mode": {"type": "string"},
+                "bars": {"type": "number", "minimum": 0.001, "maximum": 10000},
+                "progression": {"type": "array", "items": {"type": "string"}},
+                "trackId": {"type": "string"},
+                "trackName": {"type": "string"},
+                "startBar": {"type": "integer", "minimum": 1, "maximum": 100000},
+                "octave": {"type": "integer", "minimum": 1, "maximum": 7},
+                "density": {"type": "number", "minimum": 0, "maximum": 1},
+            },
+            "required": ["role"],
         },
     },
     {
@@ -398,13 +427,45 @@ def _create_accompaniment(arguments: dict[str, Any], request_fn: RequestFn) -> d
             _capability_gap(
                 "create_accompaniment is source-conditioned accompaniment for drums and bass only. "
                 "It requires an analyzable MIDI/audio source and is not general MIDI composition. "
-                f"Role {raw!r} is not supported. create_midi_part is not available yet (CB-01)."
+                f"Role {raw!r} is not supported. Use create_midi_part for source-free melody/bass/"
+                "chords/pad/arpeggio/counter_melody."
             )
         if role not in normalized:
             normalized.append(role)
     parameters = _copy(arguments, ("trackId", "itemId", "density", "trackName"))
     parameters["roles"] = normalized
     return _require(request_fn("create_accompaniment", parameters), "create_accompaniment")
+
+
+def _create_midi_part(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    role = arguments.get("role")
+    if not isinstance(role, str) or not role.strip():
+        raise RuntimeError("create_midi_part.role is required.")
+    parameters: dict[str, Any] = {"role": role.strip()}
+    if _present(arguments, "style"):
+        parameters["style"] = arguments["style"]
+    if _present(arguments, "key"):
+        parameters["key"] = arguments["key"]
+    if _present(arguments, "mode"):
+        parameters["mode"] = arguments["mode"]
+    if _present(arguments, "bars"):
+        parameters["bars"] = float(arguments["bars"])
+    if _present(arguments, "progression"):
+        progression = arguments["progression"]
+        if not isinstance(progression, list) or not progression or not all(isinstance(item, str) for item in progression):
+            raise RuntimeError("create_midi_part.progression must be a non-empty string list.")
+        parameters["progression"] = progression
+    if _present(arguments, "trackId"):
+        parameters["trackId"] = arguments["trackId"]
+    if _present(arguments, "trackName"):
+        parameters["trackName"] = arguments["trackName"]
+    if _present(arguments, "octave"):
+        parameters["octave"] = int(arguments["octave"])
+    if _present(arguments, "density"):
+        parameters["density"] = float(arguments["density"])
+    if _present(arguments, "startBar"):
+        parameters["start"] = {"bar": int(arguments["startBar"]), "beat": 1, "tick": 0}
+    return _require(request_fn("create_midi_part", parameters), "create_midi_part")
 
 
 def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestFn = request) -> dict[str, Any]:
@@ -471,6 +532,8 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         )
     if name == "create_accompaniment":
         return _create_accompaniment(arguments, request_fn)
+    if name == "create_midi_part":
+        return _create_midi_part(arguments, request_fn)
     if name == "undo":
         return _require(request_fn("undo", None), name)
     if name == "redo":

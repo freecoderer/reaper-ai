@@ -15,7 +15,7 @@ from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
-SERVER_VERSION = "0.16.0"
+SERVER_VERSION = "0.17.0"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
@@ -23,7 +23,8 @@ INSTRUCTIONS = (
     "Read-only tools must never mutate. Action tools compile through "
     "existing Command IR. apply_project_settings changes tempo only. "
     "create_accompaniment is source-conditioned drums/bass, not general MIDI. "
-    "If a capability is missing, return the gap; never use REAPER GUI fallback."
+    "create_midi_part is source-free melody/bass/chords/arpeggio/pad/counter_melody "
+    "(style dream_pop). If a capability is missing, return the gap; never use REAPER GUI fallback."
 )
 
 log = logging.getLogger("agent.mcp")
