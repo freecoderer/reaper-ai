@@ -179,6 +179,14 @@ nlohmann::json inspect_project_state() {
       {"trackIds", std::move(selection_track_ids)},
       {"itemIds", std::move(selection_item_ids)},
   };
+  if (GetSet_LoopTimeRange2) {
+    double time_start = 0.0;
+    double time_end = 0.0;
+    GetSet_LoopTimeRange2(nullptr, false, false, &time_start, &time_end, false);
+    selection["timeStartSeconds"] = time_start;
+    selection["timeEndSeconds"] = time_end;
+    selection["hasTimeSelection"] = time_end > time_start + 1e-6;
+  }
   if (auto item = first_selected_item()) {
     selection["primaryItemId"] = item->id;
     selection["primaryTrackId"] = item->track_id;

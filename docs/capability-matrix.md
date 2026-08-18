@@ -1,10 +1,16 @@
 # Capability matrix — Phase 0–16 vs MCP / Hermes
 
-**Version:** 0.17.0  
-**Audit date:** 2026-08-18  
+**Version:** 0.18.0 C++ / MCP 0.23.0  
+**Audit date:** 2026-08-19  
 **Scope:** implemented code, not PLAN/README claims.  
 **CB-00:** MCP exposure of selected existing Command IR. Frozen Phase 0–16 C++ was not rewritten.  
-**CB-01:** `create_midi_part` source-free MIDI (dream_pop policy) through existing Phase 4 MIDI insert.
+**CB-01:** `create_midi_part` source-free MIDI (dream_pop policy) through existing Phase 4 MIDI insert.  
+**CB-02:** `update_section`; authoring ranges (`startBar`/`endBar`, `lastBars`, `useSelection`, `sectionName`).  
+**CB-03:** TargetResolver + musical context (`resolve_target`, `resolve_musical_context`). C++ stays 0.18.0.  
+**CB-04:** Production macros (`apply_production_plan`). C++ stays 0.18.0.  
+**Phase 19:** Read-only advisor (`advise_project`). C++ stays 0.18.0.  
+**Phase 20:** Advice → Apply → Verify → Undo (`apply_advice`). C++ stays 0.18.0.
+**Phase 21:** Named logical versions (`capture_project_version` / `restore_project_version`). C++ stays 0.18.0.
 
 Classes:
 
@@ -41,8 +47,8 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Generic routing matrix | **E** | none | none | |
 | Section create | **A** | `create_section` | `create_section` | |
 | Section delete | **B** | `delete_section` | none | |
-| Section rename / resize | **E** | none | none | CB-02 `update_section` |
-| Range targeting (NL) | **C** | TimeSpec on many commands | partial | No TargetResolver (CB-03) |
+| Section rename / resize | **A** | `update_section` | `update_section` | CB-02 |
+| Range targeting (NL) | **A** | TimeSpec + MCP range fields + TargetResolver | startBar/endBar/lastBars/useSelection/sectionName + `resolve_target` / `update_track.target` | Ask when ambiguous |
 | MIDI item / notes (raw) | **D** | `create_midi_item`, `insert_midi_note`, … | none | Used by planners |
 | MIDI quantize | **E** | none | none | |
 | Chord progression | **A** | `create_chord_progression` | `create_chord_progression` | |
@@ -56,13 +62,21 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Sound design intents | **A** | `apply_sound` | `apply_sound` | |
 | Raw FX insert / param | **D** | `insert_fx`, `set_fx_parameter`, … | none | |
 | Effect automation | **A** | `apply_effect_automation` | `apply_effect_automation` | |
+| Production macros | **A** | existing types via `execute_transaction` | `apply_production_plan` | CB-04; not a new C++ type |
+| Personal advisor | **A** | none (read snapshot/analysis) | `advise_project` | Phase 19; never mutates |
+| Advice apply / verify | **A** | existing types via `execute_transaction` | `apply_advice` | Phase 20; not a new C++ type |
 | Undo / redo | **A** | `undo`, `redo` | `undo`, `redo` | |
 | Markers / regions (raw) | **D** | `create_marker`, `create_region`, … | none | Sections wrap regions |
 | Plugin registry read | **C** | `get_installed_plugins` | snapshot `plugins` | No dedicated MCP tool |
 | Render / mastering / DSP | **E** | none | none | Phases 22–26 |
 
 CB-00 newly moved **B → A**: tempo write, track create, track rename/volume/pan, section create, chord progression.  
-CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
+CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).  
+CB-02 newly moved **C → A**: section rename/resize.  
+CB-03 newly moved **C → A**: named-track targeting (`resolve_target`) and labeled musical context (`resolve_musical_context`).  
+CB-04 newly moved **E → A**: ProductionPlan macros (`apply_production_plan`).  
+Phase 19 newly moved **E → A**: read-only personal advisor (`advise_project`).  
+Phase 20 newly moved **E → A**: explicit advice apply + snapshot verify (`apply_advice`).
 
 ---
 
@@ -107,10 +121,10 @@ CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
 ### Loop / range
 
 - **Class:** E for project loop; C for per-command TimeSpec
-- **Implementation:** `TimeSpec` (`start` bar/beat/tick or `startSeconds`, plus one length field) on MIDI/section/automation commands
-- **Command IR:** no loop/punch setter; inspector does not export loop
-- **MCP:** `create_section` / `create_chord_progression` accept musical start + `lengthBars`
-- **Limitations:** “bars 1–8” as a first-class project loop is missing (CB-02/CB-03)
+- **Implementation:** `TimeSpec` (`start` bar/beat/tick or `startSeconds`, plus one length field) on MIDI/section/automation commands. Inspector `selection.hasTimeSelection` / `timeStartSeconds` / `timeEndSeconds` (REAPER time selection).
+- **Command IR:** no loop/punch setter
+- **MCP:** `create_section` / `create_chord_progression` / `create_midi_part` / `update_section` accept `startBar`+`endBar`/`lengthBars`, `lastBars`, `useSelection`, or a section name/type. Named tracks: `resolve_target`, `update_track.target`
+- **Limitations:** not a REAPER loop/punch setter. Duplicate names without occurrence fail instead of guessing.
 
 ---
 
@@ -132,7 +146,7 @@ CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
 - **Class:** A
 - **Implementation:** `rename_track`, `set_track_volume` (0–4 linear), `set_track_pan` (−1…1)
 - **Production IR:** rename none; volume via `MakeQuieter`; pan via `SetPan` → `apply_mix`
-- **MCP:** `update_track` `{ trackId, name?, volume?, pan? }`. Multiple fields → one `execute_transaction` undo
+- **MCP:** `update_track` `{ trackId?, target?, name?, volume?, pan? }`. Multiple fields → one `execute_transaction` undo. `target` is a TargetResolver query.
 - **Hermes:** yes
 - **Tests:** `tests/e2e/test_track_ops.py`, `tests/e2e/test_mcp.py`
 
@@ -165,18 +179,23 @@ CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
 
 - **Class:** A
 - **Implementation:** `src/reaper/sections.cpp` (region + ext state)
-- **Production IR:** none (`CreateSection` is PLAN-only; local agent cannot emit it)
+- **Production IR:** `CreateSection`
 - **Command IR:** `create_section` `{ name, type?, start, lengthBars|… }`
 - **MCP:** `create_section`
 - **Hermes:** yes
 - **Undo:** `AI: Create section`
-- **Limitations:** local Production IR still cannot create sections (CB-02 may add the intent). Ext-state vs region undo mismatch is debt.md item 24.
+- **Limitations:** omitted start appends after the last section. Ext-state vs region undo mismatch is debt.md item 24.
 
 ### Section rename / resize
 
-- **Class:** E
-- **Command IR:** no `rename_section` / `update_section`
-- **MCP:** none
+- **Class:** A
+- **Implementation:** `src/reaper/sections.cpp` `update_section`; `SetProjectMarker3` for the region
+- **Production IR:** `UpdateSection`
+- **Command IR:** `update_section` `{ sectionId, name?, type?, start?, lengthBars|… }`
+- **MCP:** `update_section` (sectionId or sectionName/sectionType + occurrence)
+- **Hermes:** yes
+- **Undo:** `AI: Update section`
+- **Tests:** `tests/e2e/test_authoring.py`, `tests/unit/test_mcp.py`, `tests/unit/test_agent.py`
 
 ### Section delete
 
@@ -195,10 +214,10 @@ CB-01 newly moved **E → A**: source-free MIDI (`create_midi_part`).
 
 ### Range targeting
 
-- **Class:** C
-- **Implementation:** TimeSpec + section occurrence on arrangement/automation
-- **MCP:** sectionId / sectionType / occurrence / startBar / lengthBars on some tools
-- **Missing:** TargetResolver for “second asdf”, “last 4 bars” (CB-03)
+- **Class:** A
+- **Implementation:** TimeSpec + section occurrence on arrangement/automation; `agent/targets.py` TargetResolver for track names
+- **MCP:** sectionId / sectionType / occurrence / startBar / endBar / lastBars / useSelection / sectionName on authoring and some production tools; `resolve_target`; write tools accept `target`
+- **Tests:** `tests/unit/test_targets.py`, `tests/e2e/test_targets.py`
 
 ---
 
@@ -223,7 +242,7 @@ Planners (`create_chord_progression`, `create_accompaniment`, arrangement) use t
 - **Class:** C as inputs; E as project properties
 - **Implementation:** `src/music/` (pitch, scale, chord, progression)
 - **Write:** only as `create_chord_progression.key` / `.mode`
-- **Read:** source analysis `harmony` when `attachAnalysis` is on; not a stored project key
+- **Read:** source analysis `harmony` when `attachAnalysis` is on; MCP `resolve_musical_context` labels FACT / INFERENCE / DEFAULT. Not a stored project key
 
 ### Chord / chord progression
 
@@ -250,7 +269,7 @@ Planners (`create_chord_progression`, `create_accompaniment`, arrangement) use t
 - **Undo:** `AI: Create MIDI part`
 - **Preconditions:** none. Empty tracks are valid; omitted trackId creates `AI Melody` / `AI Bass` / …
 - **Tests:** `tests/unit/test_midi_part.cpp`, `tests/e2e/test_midi_part.py`, `tests/e2e/test_mcp.py`
-- **Limitations:** first style preset only; CB-03 still owns “second asdf” name resolution
+- **Limitations:** first style preset only; named tracks use TargetResolver (`second asdf`, `last synth`)
 
 ---
 
@@ -305,18 +324,67 @@ Planners (`create_chord_progression`, `create_accompaniment`, arrangement) use t
 - **Limitations:** no phrase-local “last word”; send envelopes unpaid (debt.md 16)
 - **Tests:** `tests/e2e/test_automation.py`
 
+### Production macros
+
+- **Class:** A
+- **Implementation:** `agent/macros.py`, `agent/production.py`; MCP `apply_production_plan`
+- **Macros:** `dream_pop_verse`, `dream_pop_chorus` (Verse/Chorus + pad + melody + `MakeDreamier` + `MoveInstrumentBackward`)
+- **Command IR:** existing types only (`create_section`, `create_midi_part`, `apply_sound`, `apply_mix`, optional `set_tempo`) inside `execute_transaction` (cap 32, not an MCP tool)
+- **MCP:** `apply_production_plan` `{ macro? | intents?, bars?, startBar?, key?, mode?, tempo_bpm?, dryRun? }`
+- **Hermes:** yes. “8-bar dream pop verse” / “8마디 드림팝 버스 만들어줘”. “create an 8-bar verse” without dream pop stays `create_section`
+- **Undo:** one nested transaction
+- **Tests:** `tests/unit/test_macros.py`, `tests/e2e/test_macros.py`, `tests/unit/test_mcp.py`
+- **Limitations:** not a new C++ Command IR type; mix/sound resolve pending track names at execute time
+
+### Personal advisor
+
+- **Class:** A
+- **Implementation:** `agent/advisor.py`; MCP `advise_project`
+- **Command IR:** none. Reads `get_project_snapshot` (optional analysis). Never writes.
+- **MCP:** `advise_project` `{ question?, focus?, perspective?, attachAnalysis? }`
+- **Labels:** FACT / INFERENCE / SUGGESTION. DEFAULT musical context is not reported as FACT. Suggestions have `apply: false`. Applyable rows include `plan` + `applyable: true`.
+- **Hermes:** yes. Diagnosis phrases; do not apply unless the user asks, then `apply_advice`.
+- **Undo:** n/a (no mutation)
+- **Tests:** `tests/unit/test_advisor.py`, `tests/e2e/test_advisor.py`, `tests/unit/test_mcp.py`
+- **Limitations:** not an LLM runtime; named versions are sidecar captures, not Git/undo history
+
+### Advice apply / verify
+
+- **Class:** A
+- **Implementation:** `agent/apply_advice.py`, `agent/verify.py`; MCP `apply_advice`
+- **Command IR:** existing types only, via `run_production_plan` / `execute_transaction` (cap 32, not an MCP tool)
+- **MCP:** `apply_advice` `{ intents? | plan?, question?, topic?, index?, dryRun? }` XOR intents/plan vs question
+- **Hermes:** yes. “apply that” / “그 제안 적용해” after `advise_project`
+- **Undo:** one nested transaction (or one command); verification is a snapshot digest diff
+- **Tests:** `tests/unit/test_apply_advice.py`, `tests/e2e/test_apply_advice.py`, `tests/unit/test_mcp.py`
+- **Limitations:** not named version history; phrase-local “only the last word” still missing; bass-in-verse is track-level MakeQuieter, not note thinning
+
 ---
 
-## Snapshot / history (Phase 17–18)
+### Named logical versions
+
+- **Class:** A (mix-level restore)
+- **Implementation:** `agent/versions.py`; MCP `capture_project_version`, `list_project_versions`, `diff_project_versions`, `restore_project_version`
+- **Command IR:** `set_tempo` / `set_track_volume` / `set_track_pan` (one undo via `execute_transaction` when needed). Not Git. Not Phase 5 `get_history`.
+- **Store:** sidecar JSON (`REAPER_AI_VERSIONS_PATH` or `%APPDATA%/REAPER/reaper-ai/versions.json`)
+- **Hermes:** yes. “save this as A”, “Give me three versions”, “I like B. Use that.”
+- **Undo:** restore is one undo; capture does not mutate REAPER
+- **Tests:** `tests/unit/test_versions.py`, `tests/e2e/test_versions.py`, `tests/unit/test_mcp.py`
+- **Limitations:** restore cannot rebuild MIDI, FX, or missing tracks; balance comparison is INFERENCE
+
+## Snapshot / history (Phase 17–21)
 
 | Tool | Class | Mutates? |
 |---|---|---|
 | `get_project_snapshot` | A | no |
 | `get_selected_context` | A | no |
 | `get_section_context` | A | no |
+| `advise_project` | A | no |
+| `list_project_versions` / `diff_project_versions` | A | no |
+| `capture_project_version` | A | no (sidecar only) |
+| `restore_project_version` | A | yes (tempo/volume/pan) |
 | `undo` / `redo` | A | yes (REAPER undo) |
 | `get_history` | D | no (in-process; not MCP) |
-| Snapshot history / versions | E | Phase 21 |
 
 ---
 
@@ -339,21 +407,19 @@ Confirmed absent from `src/commands/types.h` and planners:
 - `set_time_signature`
 - track mute/solo write
 - project loop / punch
-- section rename / resize
 - MIDI quantize
 - accompaniment roles other than drums/bass (source-conditioned)
 - project-level key/scale store
 - render, mix-bus analysis, mastering
 - DSP graph / JSFX / audio-reactive FX
-- TargetResolver / ProductionPlan macro (CB-03 / CB-04)
 
 ---
 
 ## CB-00 MCP surface
 
-Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
+Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`, `list_project_versions`, `diff_project_versions`
 
-Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
 
 Path for every write:
 

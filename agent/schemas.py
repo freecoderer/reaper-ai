@@ -10,6 +10,9 @@ from typing import Any
 ALLOWED_INTENT_TYPES = {
     "SetTempo",
     "CreateTrack",
+    "RenameTrack",
+    "CreateSection",
+    "UpdateSection",
     "CreateChordProgression",
     "CreateMidiPart",
     "CreateAccompaniment",
@@ -343,11 +346,114 @@ def parse_intent(raw: Any) -> Intent:
         if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
             raise UnsupportedIntent("CreateTrack.name must be 1–256 characters.", "INVALID_PLAN")
         fields["name"] = name.strip()
+    elif intent_type == "RenameTrack":
+        name = fields.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
+            raise UnsupportedIntent("RenameTrack.name must be 1–256 characters.", "INVALID_PLAN")
+        fields["name"] = name.strip()
+        if "target" in fields and fields["target"] is not None:
+            if not isinstance(fields["target"], str) or not fields["target"].strip():
+                raise UnsupportedIntent("RenameTrack.target must be a string.", "INVALID_PLAN")
+            fields["target"] = fields["target"].strip()
+    elif intent_type == "CreateSection":
+        name = fields.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
+            raise UnsupportedIntent("CreateSection.name must be 1–256 characters.", "INVALID_PLAN")
+        fields["name"] = name.strip()
+        if "sectionType" in fields and fields["sectionType"] is not None:
+            if not isinstance(fields["sectionType"], str) or not fields["sectionType"].strip():
+                raise UnsupportedIntent("CreateSection.sectionType must be a string.", "INVALID_PLAN")
+            fields["sectionType"] = fields["sectionType"].strip().lower().replace("-", "_").replace(" ", "_")
+            if fields["sectionType"] not in _SECTION_TYPES:
+                raise UnsupportedIntent(
+                    "CreateSection.sectionType must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.",
+                    "INVALID_PLAN",
+                )
+        if "type" in fields and fields["type"] is not None and "sectionType" not in fields:
+            fields["sectionType"] = fields.pop("type")
+            if not isinstance(fields["sectionType"], str) or not fields["sectionType"].strip():
+                raise UnsupportedIntent("CreateSection.sectionType must be a string.", "INVALID_PLAN")
+            fields["sectionType"] = fields["sectionType"].strip().lower().replace("-", "_").replace(" ", "_")
+            if fields["sectionType"] not in _SECTION_TYPES:
+                raise UnsupportedIntent(
+                    "CreateSection.sectionType must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.",
+                    "INVALID_PLAN",
+                )
+        if "bars" in fields and "lengthBars" not in fields:
+            fields["lengthBars"] = fields["bars"]
+        if "lengthBars" in fields and fields["lengthBars"] is not None:
+            length = fields["lengthBars"]
+            if not isinstance(length, (int, float)) or isinstance(length, bool) or float(length) <= 0:
+                raise UnsupportedIntent("CreateSection.lengthBars must be a positive number.", "INVALID_PLAN")
+            fields["lengthBars"] = float(length)
+        if "startBar" in fields and fields["startBar"] is not None:
+            start = fields["startBar"]
+            if not isinstance(start, (int, float)) or isinstance(start, bool) or int(start) < 1:
+                raise UnsupportedIntent("CreateSection.startBar must be >= 1.", "INVALID_PLAN")
+            fields["startBar"] = int(start)
+        if "endBar" in fields and fields["endBar"] is not None:
+            end = fields["endBar"]
+            if not isinstance(end, (int, float)) or isinstance(end, bool) or int(end) < 1:
+                raise UnsupportedIntent("CreateSection.endBar must be >= 1.", "INVALID_PLAN")
+            fields["endBar"] = int(end)
+        if "lastBars" in fields and fields["lastBars"] is not None:
+            last = fields["lastBars"]
+            if not isinstance(last, (int, float)) or isinstance(last, bool) or float(last) <= 0:
+                raise UnsupportedIntent("CreateSection.lastBars must be a positive number.", "INVALID_PLAN")
+            fields["lastBars"] = float(last)
+        if "useSelection" in fields and fields["useSelection"] is not None:
+            fields["useSelection"] = bool(fields["useSelection"])
+    elif intent_type == "UpdateSection":
+        if "name" in fields and fields["name"] is not None:
+            name = fields["name"]
+            if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
+                raise UnsupportedIntent("UpdateSection.name must be 1–256 characters.", "INVALID_PLAN")
+            fields["name"] = name.strip()
+        if "newType" in fields and fields["newType"] is not None:
+            if not isinstance(fields["newType"], str) or not fields["newType"].strip():
+                raise UnsupportedIntent("UpdateSection.newType must be a string.", "INVALID_PLAN")
+            fields["newType"] = fields["newType"].strip().lower().replace("-", "_").replace(" ", "_")
+            if fields["newType"] not in _SECTION_TYPES:
+                raise UnsupportedIntent(
+                    "UpdateSection.newType must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.",
+                    "INVALID_PLAN",
+                )
+        if "sectionId" in fields and fields["sectionId"] is not None:
+            if not isinstance(fields["sectionId"], str) or not fields["sectionId"].startswith("section_"):
+                raise UnsupportedIntent("UpdateSection.sectionId must be a section_... identifier.", "INVALID_PLAN")
+        if "sectionType" in fields and fields["sectionType"] is not None:
+            if not isinstance(fields["sectionType"], str) or not fields["sectionType"].strip():
+                raise UnsupportedIntent("UpdateSection.sectionType must be a string.", "INVALID_PLAN")
+            fields["sectionType"] = fields["sectionType"].strip().lower().replace("-", "_").replace(" ", "_")
+        if "sectionName" in fields and fields["sectionName"] is not None:
+            if not isinstance(fields["sectionName"], str) or not fields["sectionName"].strip():
+                raise UnsupportedIntent("UpdateSection.sectionName must be a string.", "INVALID_PLAN")
+            fields["sectionName"] = fields["sectionName"].strip()
+        if "lengthBars" in fields and fields["lengthBars"] is not None:
+            length = fields["lengthBars"]
+            if not isinstance(length, (int, float)) or isinstance(length, bool) or float(length) <= 0:
+                raise UnsupportedIntent("UpdateSection.lengthBars must be a positive number.", "INVALID_PLAN")
+            fields["lengthBars"] = float(length)
+        if "startBar" in fields and fields["startBar"] is not None:
+            start = fields["startBar"]
+            if not isinstance(start, (int, float)) or isinstance(start, bool) or int(start) < 1:
+                raise UnsupportedIntent("UpdateSection.startBar must be >= 1.", "INVALID_PLAN")
+            fields["startBar"] = int(start)
+        if "endBar" in fields and fields["endBar"] is not None:
+            end = fields["endBar"]
+            if not isinstance(end, (int, float)) or isinstance(end, bool) or int(end) < 1:
+                raise UnsupportedIntent("UpdateSection.endBar must be >= 1.", "INVALID_PLAN")
+            fields["endBar"] = int(end)
+        if not any(fields.get(key) for key in ("name", "newType", "lengthBars", "startBar", "endBar")):
+            raise UnsupportedIntent("UpdateSection requires name, type, and/or a time range.", "INVALID_PLAN")
+        if not any(fields.get(key) for key in ("sectionId", "sectionType", "sectionName")):
+            raise UnsupportedIntent("UpdateSection requires sectionId, sectionType, or sectionName.", "INVALID_PLAN")
     elif intent_type == "CreateChordProgression":
         key = fields.get("key")
-        if not isinstance(key, str) or not key.strip():
-            raise UnsupportedIntent("CreateChordProgression.key is required.", "INVALID_PLAN")
-        fields["key"] = key.strip()
+        if key is not None:
+            if not isinstance(key, str) or not key.strip():
+                raise UnsupportedIntent("CreateChordProgression.key must be a string.", "INVALID_PLAN")
+            fields["key"] = key.strip()
         bars = fields.get("bars")
         if not isinstance(bars, (int, float)) or isinstance(bars, bool) or float(bars) <= 0:
             raise UnsupportedIntent("CreateChordProgression.bars must be a positive number.", "INVALID_PLAN")
@@ -425,6 +531,31 @@ def parse_intent(raw: Any) -> Intent:
             if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
                 raise UnsupportedIntent("CreateMidiPart.trackName must be 1–256 characters.", "INVALID_PLAN")
             fields["trackName"] = name.strip()
+        if "startBar" in fields and fields["startBar"] is not None:
+            start = fields["startBar"]
+            if not isinstance(start, (int, float)) or isinstance(start, bool) or int(start) < 1:
+                raise UnsupportedIntent("CreateMidiPart.startBar must be >= 1.", "INVALID_PLAN")
+            fields["startBar"] = int(start)
+        if "endBar" in fields and fields["endBar"] is not None:
+            end = fields["endBar"]
+            if not isinstance(end, (int, float)) or isinstance(end, bool) or int(end) < 1:
+                raise UnsupportedIntent("CreateMidiPart.endBar must be >= 1.", "INVALID_PLAN")
+            fields["endBar"] = int(end)
+        if "lastBars" in fields and fields["lastBars"] is not None:
+            last = fields["lastBars"]
+            if not isinstance(last, (int, float)) or isinstance(last, bool) or float(last) <= 0:
+                raise UnsupportedIntent("CreateMidiPart.lastBars must be a positive number.", "INVALID_PLAN")
+            fields["lastBars"] = float(last)
+        if "useSelection" in fields and fields["useSelection"] is not None:
+            fields["useSelection"] = bool(fields["useSelection"])
+        if "sectionName" in fields and fields["sectionName"] is not None:
+            if not isinstance(fields["sectionName"], str) or not fields["sectionName"].strip():
+                raise UnsupportedIntent("CreateMidiPart.sectionName must be a string.", "INVALID_PLAN")
+            fields["sectionName"] = fields["sectionName"].strip()
+        if "sectionType" in fields and fields["sectionType"] is not None:
+            if not isinstance(fields["sectionType"], str) or not fields["sectionType"].strip():
+                raise UnsupportedIntent("CreateMidiPart.sectionType must be a string.", "INVALID_PLAN")
+            fields["sectionType"] = fields["sectionType"].strip().lower().replace("-", "_").replace(" ", "_")
         target = fields.get("target", fields.get("trackId"))
         if target is not None:
             if not isinstance(target, str) or not target.strip():

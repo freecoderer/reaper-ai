@@ -105,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             "move_midi_note",
             "set_midi_velocity",
             "create_section",
+            "update_section",
             "delete_section",
             "execute_transaction",
             "get_history",
@@ -228,6 +229,17 @@ def main(argv: list[str] | None = None) -> int:
             "start": {"bar": int(extra[2])},
             "lengthBars": float(extra[3]),
         }
+    elif parsed.type == "update_section":
+        if not extra:
+            parser.error("update_section requires sectionId [name] [lengthBars]")
+        parameters = {"sectionId": extra[0]}
+        if len(extra) >= 2:
+            try:
+                parameters["lengthBars"] = float(extra[1])
+            except ValueError:
+                parameters["name"] = extra[1]
+        if len(extra) >= 3:
+            parameters["lengthBars"] = float(extra[2])
     elif parsed.type == "delete_section":
         if len(extra) != 1:
             parser.error("delete_section requires sectionId")

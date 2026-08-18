@@ -15,7 +15,7 @@ from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
-SERVER_VERSION = "0.17.0"
+SERVER_VERSION = "0.23.0"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
@@ -24,7 +24,22 @@ INSTRUCTIONS = (
     "existing Command IR. apply_project_settings changes tempo only. "
     "create_accompaniment is source-conditioned drums/bass, not general MIDI. "
     "create_midi_part is source-free melody/bass/chords/arpeggio/pad/counter_melody "
-    "(style dream_pop). If a capability is missing, return the gap; never use REAPER GUI fallback."
+    "(style dream_pop). '멜로디 만들어줘' / 'make a melody' must call create_midi_part, "
+    "not create_accompaniment. update_section renames/resizes sections. "
+    "Range fields: startBar+endBar, lastBars, useSelection, sectionName/sectionType. "
+    "resolve_target maps '두 번째 asdf' / 'chorus guitar' / 'last synth' to trackId; "
+    "ask when ambiguous. resolve_musical_context labels FACT/INFERENCE/DEFAULT. "
+    "For diagnosis ('analyze this project', 'what key is this?', chorus weak, "
+    "production problems, producer/mix review) call advise_project. It is read-only "
+    "and returns FACT/INFERENCE/SUGGESTION; do not apply suggestions unless the user "
+    "explicitly asks, then call apply_advice with the suggestion plan (or question). "
+    "apply_advice reports before/after snapshot diffs; one undo restores. "
+    "Named mix versions: capture_project_version, list_project_versions, "
+    "diff_project_versions, restore_project_version (tempo/volume/pan only; not Git). "
+    "For an 8-bar dream pop verse/chorus call apply_production_plan "
+    "(macro dream_pop_verse / dream_pop_chorus); do not chain create_section + "
+    "create_midi_part + apply_sound + apply_mix. One user write is one undo. "
+    "If a capability is missing, return the gap; never use REAPER GUI fallback."
 )
 
 log = logging.getLogger("agent.mcp")

@@ -1,8 +1,8 @@
 # Architecture — Phase 0–16 freeze
 
-**Version:** 0.16.0  
+**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.23.0  
 **Checkpoint date:** 2026-08-17  
-**Status:** Frozen. Do not rewrite completed Phase 0–16. Record new work as later phases or as items in [debt.md](debt.md).
+**Status:** Phase 0–16 frozen. Do not rewrite completed Phase 0–16. Record new work as later phases, CB milestones, or items in [debt.md](debt.md).
 
 This document describes the **implemented** system, not the full PLAN.md target. PLAN.md remains the product roadmap. `docs/protocol.md` remains the Command IR wire contract.
 
@@ -117,7 +117,7 @@ Allowlisted types (`src/commands/types.h`):
 
 **Tracks:** `create_track`, `rename_track`, `delete_track`, `set_track_volume`, `set_track_pan`
 
-**Markers / regions / sections:** `create_marker`, `delete_marker`, `create_region`, `delete_region`, `create_section`, `delete_section`
+**Markers / regions / sections:** `create_marker`, `delete_marker`, `create_region`, `delete_region`, `create_section`, `update_section`, `delete_section`
 
 **Items / MIDI:** `create_midi_item`, `create_audio_item`, `insert_midi_note`, `get_midi_notes`, `delete_midi_note`, `move_midi_note`, `set_midi_velocity`, `select_item`
 
@@ -142,7 +142,7 @@ Rules:
 
 Allowlisted intents (`agent/schemas.py`) compile only to this Command IR subset (`agent/compiler.py`):
 
-`set_tempo`, `create_track`, `create_chord_progression`, `create_accompaniment`, `create_midi_part`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `set_track_volume`, `undo`, `redo`
+`set_tempo`, `create_track`, `rename_track`, `create_section`, `update_section`, `create_chord_progression`, `create_accompaniment`, `create_midi_part`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `set_track_volume`, `undo`, `redo`
 
 Planning order:
 
@@ -176,7 +176,7 @@ Inspector payload:
 | Plugin registry | `get_installed_plugins` + `src/plugins/capabilities.*` |
 | FX chain / params | `get_fx_chain`, `get_fx_parameters` |
 | Automation | `get_automation` + track `automation` in inspector |
-| Sections | `create_section` / inspector `sections` |
+| Sections | `create_section` / `update_section` / inspector `sections` |
 | Transaction context | `get_history` |
 | Compact LLM context | `src/state/context.cpp` |
 | Compact UI summary | `agent/summary.py` `summarize_project` (not a snapshot) |
@@ -232,7 +232,7 @@ Context is process-local. It is not persisted in the REAPER project. `last_track
 | Kind | How | REAPER |
 |---|---|---|
 | Protocol + C++ unit | `ctest --test-dir build` | No |
-| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_frontend_api.py`, `test_mcp.py`, `test_hermes_profile.py`, `test_linux_deploy.py` | No |
+| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_range.py`, `test_targets.py`, `test_macros.py`, `test_advisor.py`, `test_apply_advice.py`, `test_versions.py`, `test_frontend_api.py`, `test_mcp.py`, `test_hermes_profile.py`, `test_linux_deploy.py` | No |
 | E2E | `tests/e2e/*.py` or `scripts/linux/e2e.sh` | Yes, extension loaded |
 
 E2E mutates the **currently open** project and relies on undo for cleanup. Occurrence indexes (`chorus` #2) are global to that project.
@@ -243,10 +243,17 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 
 `agent/mcp/` is CONNECT, not a second backend. Host comes from `REAPER_HOST` (required); port from `REAPER_PORT` (default 19847). No localhost default in the external client.
 
-**Read:** `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`  
+**Read:** `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`  
 **Action (Phase 18):** `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement` (`transform_section`), `create_accompaniment`, `undo`, `redo`  
 **Action (CB-00):** `apply_project_settings` (`set_tempo`), `create_track`, `update_track`, `create_section`, `create_chord_progression`  
-**Action (CB-01):** `create_midi_part` (source-free melody/bass/chords/arpeggio/pad/counter_melody, style `dream_pop`)
+**Action (CB-01):** `create_midi_part` (source-free melody/bass/chords/arpeggio/pad/counter_melody, style `dream_pop`)  
+**Action (CB-02):** `update_section`; authoring ranges on create_section / create_midi_part / create_chord_progression  
+**Action (CB-03):** named-track `target` on write tools; musical context fill when key/mode omitted  
+**Action (CB-04):** `apply_production_plan` (`dream_pop_verse` / `dream_pop_chorus` or an intents array; one `execute_transaction`)  
+**Read (Phase 19):** `advise_project` (FACT / INFERENCE / SUGGESTION; never mutates)  
+**Action (Phase 20):** `apply_advice` (explicit Apply of a suggestion ProductionPlan; before/after snapshot verification; one undo)  
+**Read (Phase 21):** `list_project_versions`, `diff_project_versions`  
+**Action (Phase 21):** `capture_project_version` (sidecar only), `restore_project_version` (tempo/volume/pan; one undo; not Git)
 
 `create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write remain unimplemented; tools must report the gap rather than using GUI fallback.
 
@@ -260,8 +267,8 @@ The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The defau
 
 Frozen: Phases 0–16 (control path through effect automation).
 
-Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`.
+Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`, CB-02 `update_section` and authoring ranges, CB-03 TargetResolver + musical context, CB-04 production macros (`apply_production_plan`), Phase 19 read-only advisor (`advise_project`), Phase 20 advice apply/verify/undo (`apply_advice`), Phase 21 named logical versions (`capture_project_version` / `restore_project_version`).
 
-Not started: CB-02–CB-04, advisor (19), advice→apply→verify (20), snapshot history (21), render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
+Not started: render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
 
 Do not implement those as hidden refactors of Phase 0–16.

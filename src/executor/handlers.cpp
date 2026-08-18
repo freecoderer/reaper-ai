@@ -535,6 +535,42 @@ Response handle_delete_section(const Command& command) {
   });
 }
 
+Response handle_update_section(const Command& command) {
+  const UpdateSectionParams& params = command.update_section;
+  auto existing = find_section(params.section_id);
+  if (!existing) {
+    return make_error(command.request_id, kErrorSectionNotFound, "Section does not exist.");
+  }
+
+  std::optional<double> start_seconds;
+  std::optional<double> end_seconds;
+  TimeSpec time = params.time;
+  const bool has_start = time.start.bar.has_value() || time.start_seconds.has_value();
+  const bool has_length = time.length_seconds.has_value() || time.length_beats.has_value() ||
+                          time.length_qn.has_value() || time.length_bars.has_value();
+  if (has_start || has_length) {
+    if (!has_start) {
+      time.start_seconds = existing->start_seconds;
+    }
+    if (!has_length) {
+      time.length_seconds = existing->end_seconds - existing->start_seconds;
+    }
+    auto resolved = resolve_time_range(time);
+    if (!resolved) {
+      return make_error(command.request_id, kErrorReaperApi, "Could not resolve section time range.");
+    }
+    start_seconds = resolved->start_seconds;
+    end_seconds = resolved->start_seconds + resolved->length_seconds;
+  }
+
+  auto updated = update_section(
+      params.section_id, params.name, params.section_type, start_seconds, end_seconds);
+  if (!updated) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER did not update the section.");
+  }
+  return make_ok(command.request_id, section_result_json(*updated));
+}
+
 Response handle_get_history(const Command& command) {
   return make_ok(command.request_id, history_json());
 }
@@ -2872,6 +2908,8 @@ Response execute_command(const Command& command) {
       return handle_set_midi_velocity(command);
     case CommandType::CreateSection:
       return handle_create_section(command);
+    case CommandType::UpdateSection:
+      return handle_update_section(command);
     case CommandType::DeleteSection:
       return handle_delete_section(command);
     case CommandType::ExecuteTransaction:

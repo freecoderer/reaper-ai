@@ -30,6 +30,7 @@ enum class CommandType {
   MoveMidiNote,
   SetMidiVelocity,
   CreateSection,
+  UpdateSection,
   DeleteSection,
   ExecuteTransaction,
   GetHistory,
@@ -162,6 +163,13 @@ struct CreateSectionParams {
 
 struct DeleteSectionParams {
   std::string section_id;
+};
+
+struct UpdateSectionParams {
+  std::string section_id;
+  std::string name;
+  std::string section_type;
+  TimeSpec time;
 };
 
 struct ExecuteTransactionParams {
@@ -354,6 +362,7 @@ struct Command {
   MoveMidiNoteParams move_midi_note;
   SetMidiVelocityParams set_midi_velocity;
   CreateSectionParams create_section;
+  UpdateSectionParams update_section;
   DeleteSectionParams delete_section;
   ExecuteTransactionParams execute_transaction;
   CreateChordProgressionParams create_chord_progression;

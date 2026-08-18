@@ -408,6 +408,31 @@ DecodeResult validate_command(const Command& command) {
         return fail(command, error);
       }
       return DecodeResult{true, command, {}};
+    case CommandType::UpdateSection: {
+      const UpdateSectionParams& params = command.update_section;
+      if (!valid_section_id(params.section_id)) {
+        return fail(command, "update_section.sectionId must be a section_... identifier.");
+      }
+      if (!params.name.empty() && !valid_track_name(params.name)) {
+        return fail(command, "update_section.name must be 1-256 characters without NUL.");
+      }
+      if (!params.section_type.empty() && !normalize_section_type(params.section_type)) {
+        return fail(
+            command,
+            "update_section.type must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.");
+      }
+      const bool has_time = has_musical_start(params.time) || has_seconds_start(params.time) ||
+                            length_field_count(params.time) > 0;
+      if (params.name.empty() && params.section_type.empty() && !has_time) {
+        return fail(command, "update_section requires name, type, and/or a time range.");
+      }
+      if (has_time) {
+        if (const char* error = validate_time_spec(params.time, false, false)) {
+          return fail(command, error);
+        }
+      }
+      return DecodeResult{true, command, {}};
+    }
     case CommandType::DeleteSection:
       if (!valid_section_id(command.delete_section.section_id)) {
         return fail(command, "delete_section.sectionId must be a section_... identifier.");

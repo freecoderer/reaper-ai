@@ -236,6 +236,55 @@ std::optional<SectionInfo> create_section(
   return from_region(section_id, type, *region);
 }
 
+std::optional<SectionInfo> update_section(
+    const std::string& section_id,
+    const std::string& name,
+    const std::string& section_type,
+    std::optional<double> start_seconds,
+    std::optional<double> end_seconds) {
+  auto existing = find_section(section_id);
+  if (!existing) {
+    return std::nullopt;
+  }
+
+  const std::string new_name = name.empty() ? existing->name : name;
+  std::string new_type = existing->type;
+  if (!section_type.empty()) {
+    if (auto normalized = normalize_section_type(section_type)) {
+      new_type = *normalized;
+    } else {
+      new_type = section_type;
+    }
+  }
+  const double new_start = start_seconds.value_or(existing->start_seconds);
+  const double new_end = end_seconds.value_or(existing->end_seconds);
+  if (new_end <= new_start) {
+    return std::nullopt;
+  }
+
+  UndoBlock undo("AI: Update section", UNDO_STATE_ALL);
+  if (!update_region(existing->region_id, new_name, new_start, new_end)) {
+    return std::nullopt;
+  }
+
+  nlohmann::json store = load_section_store();
+  bool found = false;
+  for (nlohmann::json& record : store) {
+    if (!record.is_object() || record.value("id", "") != section_id) {
+      continue;
+    }
+    record["name"] = new_name;
+    record["type"] = new_type;
+    record["startSeconds"] = new_start;
+    record["endSeconds"] = new_end;
+    found = true;
+  }
+  if (!found || !save_section_store(live_section_store(store))) {
+    return std::nullopt;
+  }
+  return find_section(section_id);
+}
+
 bool delete_section(const std::string& section_id) {
   nlohmann::json store = load_section_store();
   nlohmann::json kept = nlohmann::json::array();

@@ -4,7 +4,23 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from agent.apply_advice import apply_advice
 from agent.mcp.reaper_client import request
+from agent.macros import MACRO_NAMES, expand_macro
+from agent.music_context import resolve_musical_context
+from agent.production import run_production_plan
+from agent.range import (
+    RangeError,
+    find_authoring_section,
+    has_range_fields,
+    next_section_start_bar,
+    resolve_range,
+    seconds_per_bar,
+    snapshot_for_range,
+)
+from agent.schemas import UnsupportedIntent, parse_production_plan
+from agent.targets import TargetError, parse_target, resolve_target
+from agent.versions import capture_version, restore_version
 
 RequestFn = Callable[[str, dict[str, Any] | None], dict[str, Any]]
 
@@ -24,6 +40,39 @@ _COMPOSITION_ROLES = {
 _GAP_NO_GUI = (
     " Do not use REAPER computer-use, piano-roll clicking, or another musical role as a fallback."
 )
+
+_RANGE_PROPERTIES = {
+    "startBar": {"type": "integer", "minimum": 1, "maximum": 100000},
+    "endBar": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100000,
+        "description": "Inclusive last bar. bars 1–8 → startBar=1, endBar=8.",
+    },
+    "lengthBars": {"type": "number", "minimum": 0.001, "maximum": 10000},
+    "lastBars": {
+        "type": "number",
+        "minimum": 0.001,
+        "maximum": 10000,
+        "description": "Last N bars of the project. Empty project starts at bar 1.",
+    },
+    "useSelection": {
+        "type": "boolean",
+        "description": "Use the current time selection, or the span of selected items.",
+    },
+    "sectionId": {"type": "string"},
+    "sectionType": {"type": "string"},
+    "sectionName": {
+        "type": "string",
+        "description": "Section display name such as Verse. Ambiguous names fail; pass occurrence.",
+    },
+    "occurrence": {
+        "type": "integer",
+        "minimum": -1,
+        "maximum": 32,
+        "description": "1-based, or -1 for last.",
+    },
+}
 
 WRITE_TOOLS = [
     {
@@ -62,6 +111,8 @@ WRITE_TOOLS = [
         "description": (
             "Update an existing track via rename_track / set_track_volume / set_track_pan. "
             "volume is linear gain (1.0 = 0 dB, range 0–4). pan is -1 (left) to 1 (right). "
+            "Identify with trackId, or target ('두 번째 asdf', 'last synth', 'chorus guitar'). "
+            "Ambiguous names fail; pass occurrence or trackId. "
             "Multiple fields run as one execute_transaction undo. "
             "Mute/solo write is not implemented."
         ),
@@ -69,18 +120,29 @@ WRITE_TOOLS = [
             "type": "object",
             "properties": {
                 "trackId": {"type": "string", "description": "Stable track_... id from ProjectSnapshot."},
+                "target": {
+                    "type": "string",
+                    "description": "Track query such as '두 번째 asdf', 'chorus guitar', or 'last synth'.",
+                },
+                "occurrence": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 32,
+                    "description": "1-based mixer order among name matches, or -1 for last.",
+                },
                 "name": {"type": "string", "minLength": 1, "maxLength": 256},
                 "volume": {"type": "number", "minimum": 0, "maximum": 4},
                 "pan": {"type": "number", "minimum": -1, "maximum": 1},
             },
-            "required": ["trackId"],
         },
     },
     {
         "name": "create_section",
         "description": (
             "Create a logical section (REAPER region) through existing create_section Command IR. "
-            "Requires name plus a length (lengthBars preferred). startBar defaults to 1."
+            "Requires name plus a length (lengthBars preferred, default 8). "
+            "If startBar is omitted, the section is appended after the last existing section (or bar 1). "
+            "Range: startBar+lengthBars/endBar, lastBars, useSelection, or an existing section to copy time from."
         ),
         "inputSchema": {
             "type": "object",
@@ -90,12 +152,32 @@ WRITE_TOOLS = [
                     "type": "string",
                     "enum": ["intro", "verse", "pre_chorus", "chorus", "bridge", "outro", "custom"],
                 },
-                "startBar": {"type": "integer", "minimum": 1, "maximum": 100000},
-                "lengthBars": {"type": "number", "minimum": 0.001, "maximum": 10000},
                 "startSeconds": {"type": "number", "minimum": 0, "maximum": 86400},
                 "lengthSeconds": {"type": "number", "minimum": 0.001, "maximum": 86400},
+                **_RANGE_PROPERTIES,
             },
             "required": ["name"],
+        },
+    },
+    {
+        "name": "update_section",
+        "description": (
+            "Rename and/or resize an existing section (REAPER region) through update_section Command IR. "
+            "Identify with sectionId, or sectionName / sectionType (+ occurrence if several match). "
+            "One undo block."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 256},
+                "type": {
+                    "type": "string",
+                    "enum": ["intro", "verse", "pre_chorus", "chorus", "bridge", "outro", "custom"],
+                },
+                "startSeconds": {"type": "number", "minimum": 0, "maximum": 86400},
+                "lengthSeconds": {"type": "number", "minimum": 0.001, "maximum": 86400},
+                **_RANGE_PROPERTIES,
+            },
         },
     },
     {
@@ -103,7 +185,9 @@ WRITE_TOOLS = [
         "description": (
             "Write a playable chord-progression MIDI item through existing "
             "create_chord_progression Command IR. Not a melody/pad generator. "
-            "If trackId is omitted a track is created. Default progression is I V vi IV."
+            "If trackId is omitted a track is created. Default progression is I V vi IV. "
+            "key/mode may be omitted; they are filled from musical context (FACT/INFERENCE/DEFAULT). "
+            "bars may be omitted when startBar+endBar, lastBars, or useSelection implies a length."
         ),
         "inputSchema": {
             "type": "object",
@@ -113,13 +197,16 @@ WRITE_TOOLS = [
                 "bars": {"type": "number", "minimum": 0.001, "maximum": 10000},
                 "progression": {"type": "array", "items": {"type": "string"}},
                 "trackId": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Track query or last_track. Ambiguous matches fail.",
+                },
                 "trackName": {"type": "string"},
-                "startBar": {"type": "integer", "minimum": 1, "maximum": 100000},
                 "octave": {"type": "integer", "minimum": 1, "maximum": 7},
                 "voicing": {"type": "string", "enum": ["close", "open"]},
                 "includeBass": {"type": "boolean"},
+                **_RANGE_PROPERTIES,
             },
-            "required": ["key", "bars"],
         },
     },
     {
@@ -129,7 +216,10 @@ WRITE_TOOLS = [
             "type": "object",
             "properties": {
                 "intent": {"type": "string"},
-                "target": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Track query such as guitar, last synth, or 두 번째 asdf.",
+                },
                 "trackId": {"type": "string"},
                 "amount": {"type": "number"},
                 "pan": {"type": "number"},
@@ -147,7 +237,10 @@ WRITE_TOOLS = [
             "type": "object",
             "properties": {
                 "intent": {"type": "string"},
-                "target": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Track query such as guitar, last synth, or 두 번째 asdf.",
+                },
                 "trackId": {"type": "string"},
                 "amount": {"type": "number"},
                 "plugin": {"type": "string"},
@@ -164,13 +257,22 @@ WRITE_TOOLS = [
             "type": "object",
             "properties": {
                 "intent": {"type": "string"},
-                "target": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Track query such as guitar, last synth, or 두 번째 asdf.",
+                },
                 "trackId": {"type": "string"},
                 "sectionType": {"type": "string"},
                 "sectionId": {"type": "string"},
                 "occurrence": {"type": "integer"},
                 "amount": {"type": "number"},
                 "bars": {"type": "number"},
+                "startBar": _RANGE_PROPERTIES["startBar"],
+                "endBar": _RANGE_PROPERTIES["endBar"],
+                "lengthBars": _RANGE_PROPERTIES["lengthBars"],
+                "lastBars": _RANGE_PROPERTIES["lastBars"],
+                "useSelection": _RANGE_PROPERTIES["useSelection"],
+                "sectionName": _RANGE_PROPERTIES["sectionName"],
             },
             "required": ["intent"],
         },
@@ -221,8 +323,11 @@ WRITE_TOOLS = [
         "description": (
             "Source-free generative MIDI composition. Writes melody, bass, chords, arpeggio, "
             "pad, or counter_melody into an existing or newly created track. Empty tracks are valid. "
-            "Style is a policy preset (currently dream_pop), not a hardcoded clip. "
-            "Does not require an analyzable source item. One undo block."
+            "Use this for 'make a melody', 'create a melody', and Korean '멜로디 만들어줘'. "
+            "Style defaults to dream_pop (a policy preset, not a hardcoded clip). Bars default to 8. "
+            "Range: startBar+endBar/lengthBars, lastBars, useSelection, or Verse via sectionName/sectionType. "
+            "Does not require an analyzable source item. Do not use create_accompaniment for melody. "
+            "One undo block."
         ),
         "inputSchema": {
             "type": "object",
@@ -237,12 +342,133 @@ WRITE_TOOLS = [
                 "bars": {"type": "number", "minimum": 0.001, "maximum": 10000},
                 "progression": {"type": "array", "items": {"type": "string"}},
                 "trackId": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Existing track query. Do not use trackName for targeting.",
+                },
                 "trackName": {"type": "string"},
-                "startBar": {"type": "integer", "minimum": 1, "maximum": 100000},
                 "octave": {"type": "integer", "minimum": 1, "maximum": 7},
                 "density": {"type": "number", "minimum": 0, "maximum": 1},
+                **_RANGE_PROPERTIES,
             },
             "required": ["role"],
+        },
+    },
+    {
+        "name": "apply_production_plan",
+        "description": (
+            "Apply a structured ProductionPlan of existing high-level ops "
+            "(settings, section, parts, mix/sound) as one undo. "
+            "Use this for '8-bar dream pop verse' / '8마디 드림팝 버스 만들어줘' "
+            "instead of chaining create_section + create_midi_part + apply_sound + apply_mix. "
+            "Pass macro or intents, not both. Macros: dream_pop_verse, dream_pop_chorus. "
+            "dryRun compiles and returns stages/commands without mutating REAPER. "
+            "Not a new C++ Command IR type; nested commands stay registered types. "
+            "execute_transaction is internal (cap 32), not an MCP tool."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "macro": {
+                    "type": "string",
+                    "description": "Named plan: dream_pop_verse or dream_pop_chorus.",
+                },
+                "intents": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Production IR intents. Mutually exclusive with macro.",
+                },
+                "plan": {
+                    "type": "string",
+                    "description": "Optional plan label when passing intents.",
+                },
+                "bars": {"type": "number", "minimum": 0.001, "maximum": 10000},
+                "startBar": _RANGE_PROPERTIES["startBar"],
+                "key": {"type": "string"},
+                "mode": {"type": "string"},
+                "tempo_bpm": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 960,
+                    "description": "Optional SetTempo prepended onto a named macro.",
+                },
+                "dryRun": {
+                    "type": "boolean",
+                    "description": "Compile and return stages without mutating REAPER.",
+                },
+            },
+        },
+    },
+    {
+        "name": "apply_advice",
+        "description": (
+            "Explicit Apply of an advisor ProductionPlan, then before/after snapshot "
+            "verification. Advice is not permission to mutate — call this only when "
+            "the user asks to apply. Pass the suggestion's intents/plan from "
+            "advise_project, or question (+ optional topic/index) to re-advise and "
+            "apply. dryRun compiles without mutating. Uses existing Command IR inside "
+            "one undo (execute_transaction when more than one command). Not a new C++ type."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "intents": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Production IR intents from advise_project suggestion.plan. XOR with question.",
+                },
+                "plan": {
+                    "description": "Optional plan label string, or the suggestion.plan object {plan, intents}.",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "Re-run advise_project on the current snapshot and apply an applyable suggestion.",
+                },
+                "topic": {
+                    "type": "string",
+                    "description": "When using question, pick this suggestion topic (loud_track, chorus_energy, ...).",
+                },
+                "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "When using question without topic, 0-based applyable suggestion index.",
+                },
+                "dryRun": {
+                    "type": "boolean",
+                    "description": "Compile and verify expected changes without mutating REAPER.",
+                },
+            },
+        },
+    },
+    {
+        "name": "capture_project_version",
+        "description": (
+            "Store a named logical version of the current mix (tempo/volume/pan digest + notes). "
+            "Does not mutate REAPER. Not Git and not undo history. Name defaults to A, B, C… "
+            "Use before an experiment so 'that mix was better' can restore it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Version name such as A or B. Auto-assigned if omitted."},
+                "notes": {"type": "string", "description": "AI/user note stored with the version."},
+            },
+        },
+    },
+    {
+        "name": "restore_project_version",
+        "description": (
+            "Restore tempo/volume/pan from a named logical version through existing Command IR "
+            "(one undo). Does not recreate missing tracks, MIDI, or FX. "
+            "Use for 'I like B. Use that.' dryRun compiles without mutating."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "version": {"type": "string", "description": "Version name or id. Alias: name."},
+                "name": {"type": "string"},
+                "dryRun": {"type": "boolean"},
+            },
         },
     },
     {
@@ -313,9 +539,7 @@ def _update_track(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str,
             "track mute/solo write is not implemented (inspector reports mute/solo; "
             "there is no set_track_mute / set_track_solo Command IR)."
         )
-    track_id = arguments.get("trackId")
-    if not isinstance(track_id, str) or not track_id.startswith("track_"):
-        raise RuntimeError("update_track.trackId must be a track_... identifier from ProjectSnapshot.")
+    track_id = _resolve_mcp_track(arguments, request_fn, required=True, use_occurrence=True)
     commands: list[dict[str, Any]] = []
     if _present(arguments, "name"):
         name = arguments["name"]
@@ -352,6 +576,134 @@ def _update_track(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str,
     )
 
 
+def _range_needs_snapshot(arguments: dict[str, Any]) -> bool:
+    return bool(
+        arguments.get("useSelection")
+        or arguments.get("currentSelection")
+        or arguments.get("lastBars") is not None
+        or arguments.get("sectionId")
+        or arguments.get("sectionType")
+        or arguments.get("sectionName")
+    )
+
+
+def _tool_snapshot(arguments: dict[str, Any], request_fn: RequestFn, extra: bool = False) -> dict[str, Any]:
+    if extra or _range_needs_snapshot(arguments):
+        try:
+            return snapshot_for_range(request_fn)
+        except RangeError as exc:
+            raise RuntimeError(str(exc)) from exc
+    return {}
+
+
+def _mcp_snapshot(request_fn: RequestFn, *, attach_analysis: bool = False) -> dict[str, Any]:
+    try:
+        if attach_analysis:
+            response = request_fn("get_project_snapshot", {"attachAnalysis": True})
+            if not isinstance(response, dict) or not response.get("success"):
+                error = (response or {}).get("error") if isinstance(response, dict) else {}
+                message = error.get("message") if isinstance(error, dict) else "get_project_snapshot failed"
+                raise RangeError(str(message))
+            result = response.get("result")
+            return result if isinstance(result, dict) else {}
+        return snapshot_for_range(request_fn)
+    except RangeError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _resolve_mcp_track(
+    arguments: dict[str, Any],
+    request_fn: RequestFn,
+    *,
+    required: bool,
+    snapshot: dict[str, Any] | None = None,
+    query: str | None = None,
+    use_occurrence: bool = False,
+) -> str | None:
+    track_id = arguments.get("trackId")
+    if isinstance(track_id, str) and track_id.startswith("track_"):
+        return track_id
+    raw = query if query is not None else arguments.get("target")
+    if not isinstance(raw, str) or not raw.strip():
+        if required:
+            raise RuntimeError("trackId or target is required.")
+        return None
+    if raw.startswith("track_"):
+        return raw
+    snap = snapshot if snapshot is not None else _mcp_snapshot(request_fn)
+    parsed: dict[str, Any] = parse_target(raw)
+    if use_occurrence and "occurrence" in arguments and arguments["occurrence"] is not None:
+        parsed["occurrence"] = int(arguments["occurrence"])
+    try:
+        hit = resolve_target(parsed, snap, required=required)
+    except TargetError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return None if hit is None else hit.track_id
+
+
+def _resolve_named_id(
+    query: Any,
+    request_fn: RequestFn,
+    *,
+    snapshot: dict[str, Any] | None = None,
+    required: bool = False,
+) -> str | None:
+    if not isinstance(query, str) or not query.strip():
+        return None
+    if query.startswith("track_"):
+        return query
+    snap = snapshot if snapshot is not None else _mcp_snapshot(request_fn)
+    try:
+        hit = resolve_target(query, snap, required=required)
+    except TargetError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return None if hit is None else hit.track_id
+
+
+def _fill_musical_parameters(
+    parameters: dict[str, Any],
+    request_fn: RequestFn,
+    *,
+    snapshot: dict[str, Any] | None = None,
+    always_progression: bool = False,
+) -> dict[str, Any]:
+    snap = snapshot
+    if snap is None:
+        snap = _mcp_snapshot(request_fn, attach_analysis=True)
+    musical = resolve_musical_context(
+        snap,
+        key=str(parameters["key"]) if parameters.get("key") else None,
+        mode=str(parameters["mode"]) if parameters.get("mode") else None,
+        progression=list(parameters["progression"]) if parameters.get("progression") else None,
+    )
+    parameters["key"] = musical.key
+    parameters["mode"] = musical.mode
+    if not parameters.get("progression") and (always_progression or musical.progression):
+        parameters["progression"] = list(musical.progression)
+    return snap
+
+
+def _resolve_tool_range(
+    arguments: dict[str, Any],
+    request_fn: RequestFn,
+    *,
+    bars_are_length: bool = False,
+    snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    snap = snapshot if snapshot is not None else _tool_snapshot(arguments, request_fn)
+    try:
+        return resolve_range(arguments, snap, bars_are_length=bars_are_length)
+    except RangeError as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _apply_start(parameters: dict[str, Any], resolved: dict[str, Any]) -> None:
+    if "start" in resolved:
+        parameters["start"] = resolved["start"]
+    elif "startSeconds" in resolved:
+        parameters["startSeconds"] = resolved["startSeconds"]
+
+
 def _create_section(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
     name = arguments.get("name")
     if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
@@ -360,45 +712,127 @@ def _create_section(arguments: dict[str, Any], request_fn: RequestFn) -> dict[st
     section_type = arguments.get("type")
     if isinstance(section_type, str) and section_type.strip():
         parameters["type"] = section_type.strip()
-    has_start_seconds = _present(arguments, "startSeconds")
-    has_start_bar = _present(arguments, "startBar")
-    if has_start_seconds and has_start_bar:
-        raise RuntimeError("create_section accepts startBar or startSeconds, not both.")
-    if has_start_seconds:
-        parameters["startSeconds"] = float(arguments["startSeconds"])
-    else:
-        start_bar = int(arguments["startBar"]) if has_start_bar else 1
-        parameters["start"] = {"bar": start_bar, "beat": 1, "tick": 0}
-    has_length_bars = _present(arguments, "lengthBars") or _present(arguments, "bars")
-    has_length_seconds = _present(arguments, "lengthSeconds")
-    if has_length_bars and has_length_seconds:
-        raise RuntimeError("create_section accepts lengthBars or lengthSeconds, not both.")
-    if has_length_bars:
-        length = arguments["lengthBars"] if _present(arguments, "lengthBars") else arguments["bars"]
-        parameters["lengthBars"] = float(length)
-    elif has_length_seconds:
-        parameters["lengthSeconds"] = float(arguments["lengthSeconds"])
-    else:
-        raise RuntimeError("create_section requires lengthBars (preferred) or lengthSeconds.")
+
+    needs_append = not _present(arguments, "startBar") and not _present(arguments, "startSeconds")
+    snapshot = _tool_snapshot(arguments, request_fn, extra=needs_append)
+    args = dict(arguments)
+    if needs_append and not _range_needs_snapshot(arguments):
+        args["startBar"] = next_section_start_bar(snapshot)
+    if (
+        not _present(args, "lengthBars")
+        and not _present(args, "bars")
+        and not _present(args, "lengthSeconds")
+        and not _present(args, "endBar")
+        and not _range_needs_snapshot(args)
+    ):
+        args["lengthBars"] = 8.0
+
+    resolved = _resolve_tool_range(args, request_fn, bars_are_length=True, snapshot=snapshot)
+    _apply_start(parameters, resolved)
+    if "lengthBars" in resolved:
+        parameters["lengthBars"] = resolved["lengthBars"]
+    elif "lengthSeconds" in resolved:
+        parameters["lengthSeconds"] = resolved["lengthSeconds"]
+    if "start" not in parameters and "startSeconds" not in parameters:
+        parameters["start"] = {"bar": next_section_start_bar(snapshot), "beat": 1, "tick": 0}
+    if "lengthBars" not in parameters and "lengthSeconds" not in parameters:
+        parameters["lengthBars"] = 8.0
     return _require(request_fn("create_section", parameters), "create_section")
 
 
+def _update_section(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    snapshot = _tool_snapshot(
+        arguments,
+        request_fn,
+        extra=not (isinstance(arguments.get("sectionId"), str) and str(arguments.get("sectionId")).startswith("section_")),
+    )
+    section_id = arguments.get("sectionId")
+    if not isinstance(section_id, str) or not section_id.startswith("section_"):
+        try:
+            section = find_authoring_section(
+                snapshot,
+                section_type=str(arguments["sectionType"]).strip() if isinstance(arguments.get("sectionType"), str) else None,
+                section_name=str(arguments["sectionName"]).strip() if isinstance(arguments.get("sectionName"), str) else None,
+                occurrence=int(arguments["occurrence"]) if _present(arguments, "occurrence") else None,
+            )
+        except RangeError as exc:
+            raise RuntimeError("update_section requires sectionId, sectionName, or sectionType. " + str(exc)) from exc
+        section_id = str(section.get("id") or "")
+        if not section_id.startswith("section_"):
+            raise RuntimeError("update_section could not resolve a section_... identifier.")
+    parameters: dict[str, Any] = {"sectionId": section_id}
+    if _present(arguments, "name"):
+        name = arguments["name"]
+        if not isinstance(name, str) or not name.strip() or len(name) > 256 or "\0" in name:
+            raise RuntimeError("update_section.name must be 1–256 characters.")
+        parameters["name"] = name.strip()
+    if _present(arguments, "type"):
+        parameters["type"] = str(arguments["type"]).strip()
+
+    range_args = {
+        key: arguments[key]
+        for key in (
+            "startBar",
+            "endBar",
+            "lengthBars",
+            "startSeconds",
+            "lengthSeconds",
+            "lastBars",
+            "useSelection",
+            "currentSelection",
+        )
+        if key in arguments
+    }
+    if range_args:
+        resolved = _resolve_tool_range(range_args, request_fn, bars_are_length=True, snapshot=snapshot)
+        _apply_start(parameters, resolved)
+        if "lengthBars" in resolved:
+            parameters["lengthBars"] = resolved["lengthBars"]
+        elif "lengthSeconds" in resolved:
+            parameters["lengthSeconds"] = resolved["lengthSeconds"]
+    if len(parameters) == 1:
+        raise RuntimeError("update_section requires name, type, and/or a time range.")
+    return _require(request_fn("update_section", parameters), "update_section")
+
+
 def _create_chord_progression(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
-    key = arguments.get("key")
-    if not isinstance(key, str) or not key.strip():
-        raise RuntimeError("create_chord_progression.key is required.")
-    if not _present(arguments, "bars"):
-        raise RuntimeError("create_chord_progression.bars is required.")
+    resolved: dict[str, Any] = {}
+    snapshot: dict[str, Any] = {}
+    need_context = not (isinstance(arguments.get("key"), str) and str(arguments.get("key")).strip())
+    if has_range_fields(arguments) or _present(arguments, "startSeconds") or need_context:
+        snapshot = _mcp_snapshot(
+            request_fn,
+            attach_analysis=need_context,
+        )
+    if has_range_fields(arguments) or _present(arguments, "startSeconds"):
+        resolved = _resolve_tool_range(arguments, request_fn, snapshot=snapshot or None)
+    if _present(arguments, "bars"):
+        bars = float(arguments["bars"])
+    elif "lengthBars" in resolved:
+        bars = float(resolved["lengthBars"])
+    elif "lengthSeconds" in resolved:
+        bars = max(0.25, float(resolved["lengthSeconds"]) / seconds_per_bar(snapshot))
+    else:
+        raise RuntimeError(
+            "create_chord_progression.bars is required, or pass startBar+endBar / lastBars / useSelection."
+        )
     parameters: dict[str, Any] = {
-        "key": key.strip(),
-        "bars": float(arguments["bars"]),
+        "bars": bars,
         "progression": arguments.get("progression") or ["I", "V", "vi", "IV"],
     }
+    if isinstance(arguments.get("key"), str) and arguments["key"].strip():
+        parameters["key"] = arguments["key"].strip()
     if _present(arguments, "mode"):
         parameters["mode"] = str(arguments["mode"]).strip()
-    if _present(arguments, "trackId"):
-        parameters["trackId"] = str(arguments["trackId"])
-    if _present(arguments, "trackName"):
+    track_id = _resolve_mcp_track(
+        arguments,
+        request_fn,
+        required=False,
+        snapshot=snapshot or None,
+    )
+    if track_id:
+        parameters["trackId"] = track_id
+    elif _present(arguments, "trackName"):
         parameters["trackName"] = str(arguments["trackName"]).strip()
     if _present(arguments, "octave"):
         parameters["octave"] = int(arguments["octave"])
@@ -406,8 +840,14 @@ def _create_chord_progression(arguments: dict[str, Any], request_fn: RequestFn) 
         parameters["voicing"] = str(arguments["voicing"]).strip()
     if _present(arguments, "includeBass"):
         parameters["includeBass"] = bool(arguments["includeBass"])
-    if _present(arguments, "startBar"):
-        parameters["start"] = {"bar": int(arguments["startBar"]), "beat": 1, "tick": 0}
+    if resolved:
+        _apply_start(parameters, resolved)
+    _fill_musical_parameters(
+        parameters,
+        request_fn,
+        snapshot=snapshot or None,
+        always_progression=True,
+    )
     if not isinstance(parameters["progression"], list) or not parameters["progression"]:
         raise RuntimeError("create_chord_progression.progression must be a non-empty string list.")
     return _require(request_fn("create_chord_progression", parameters), "create_chord_progression")
@@ -455,17 +895,156 @@ def _create_midi_part(arguments: dict[str, Any], request_fn: RequestFn) -> dict[
         if not isinstance(progression, list) or not progression or not all(isinstance(item, str) for item in progression):
             raise RuntimeError("create_midi_part.progression must be a non-empty string list.")
         parameters["progression"] = progression
-    if _present(arguments, "trackId"):
-        parameters["trackId"] = arguments["trackId"]
-    if _present(arguments, "trackName"):
+    if _present(arguments, "trackId") or _present(arguments, "target"):
+        track_id = _resolve_mcp_track(arguments, request_fn, required=False, snapshot=None)
+        if track_id:
+            parameters["trackId"] = track_id
+    elif _present(arguments, "trackName"):
         parameters["trackName"] = arguments["trackName"]
     if _present(arguments, "octave"):
         parameters["octave"] = int(arguments["octave"])
     if _present(arguments, "density"):
         parameters["density"] = float(arguments["density"])
-    if _present(arguments, "startBar"):
-        parameters["start"] = {"bar": int(arguments["startBar"]), "beat": 1, "tick": 0}
+    snapshot: dict[str, Any] | None = None
+    if has_range_fields(arguments) or _present(arguments, "startSeconds"):
+        snapshot = _tool_snapshot(arguments, request_fn)
+        resolved = _resolve_tool_range(arguments, request_fn, snapshot=snapshot)
+        _apply_start(parameters, resolved)
+        if "bars" not in parameters:
+            if "lengthBars" in resolved:
+                parameters["bars"] = float(resolved["lengthBars"])
+            elif "lengthSeconds" in resolved:
+                parameters["bars"] = max(0.25, float(resolved["lengthSeconds"]) / seconds_per_bar(snapshot))
+    _fill_musical_parameters(parameters, request_fn, snapshot=snapshot)
     return _require(request_fn("create_midi_part", parameters), "create_midi_part")
+
+
+def _optional_float(arguments: dict[str, Any], key: str) -> float | None:
+    if not _present(arguments, key):
+        return None
+    try:
+        return float(arguments[key])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"apply_production_plan.{key} must be a number.") from exc
+
+
+def _optional_int(arguments: dict[str, Any], key: str) -> int | None:
+    if not _present(arguments, key):
+        return None
+    try:
+        return int(arguments[key])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"apply_production_plan.{key} must be an integer.") from exc
+
+
+def _optional_str(arguments: dict[str, Any], key: str) -> str | None:
+    if not _present(arguments, key):
+        return None
+    value = arguments[key]
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"apply_production_plan.{key} must be a non-empty string.")
+    return value.strip()
+
+
+def _apply_production_plan(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    dry = bool(arguments.get("dryRun", arguments.get("dry_run")))
+    macro = arguments.get("macro")
+    intents = arguments.get("intents")
+    has_macro = isinstance(macro, str) and bool(macro.strip())
+    has_intents = isinstance(intents, list) and bool(intents)
+    if has_macro and has_intents:
+        raise RuntimeError("apply_production_plan: pass macro or intents, not both.")
+    if not has_macro and not has_intents:
+        raise RuntimeError(
+            "apply_production_plan requires macro or a non-empty intents array. "
+            f"Supported macros: {', '.join(MACRO_NAMES)}."
+        )
+    snapshot = _mcp_snapshot(request_fn, attach_analysis=True)
+    try:
+        if has_macro:
+            plan = expand_macro(
+                str(macro),
+                snapshot,
+                bars=_optional_float(arguments, "bars"),
+                start_bar=_optional_int(arguments, "startBar"),
+                key=_optional_str(arguments, "key"),
+                mode=_optional_str(arguments, "mode"),
+                tempo_bpm=_optional_float(arguments, "tempo_bpm"),
+            )
+        else:
+            raw = {
+                "plan": arguments["plan"]
+                if isinstance(arguments.get("plan"), str) and arguments["plan"].strip()
+                else "Apply production plan.",
+                "intents": intents,
+            }
+            plan = parse_production_plan(raw)
+        return run_production_plan(plan, snapshot, request_fn, dry_run=dry)
+    except UnsupportedIntent as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _apply_advice(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    dry = bool(arguments.get("dryRun", arguments.get("dry_run")))
+    question = arguments.get("question") if isinstance(arguments.get("question"), str) else None
+    intents = arguments.get("intents")
+    plan_arg = arguments.get("plan")
+    label = None
+    nested = None
+    if isinstance(plan_arg, dict):
+        if isinstance(plan_arg.get("intents"), list) and plan_arg.get("intents"):
+            nested = plan_arg["intents"]
+        if isinstance(plan_arg.get("plan"), str) and plan_arg["plan"].strip():
+            label = plan_arg["plan"].strip()
+    elif isinstance(plan_arg, str) and plan_arg.strip():
+        label = plan_arg.strip()
+    has_top = isinstance(intents, list) and bool(intents)
+    has_nested = isinstance(nested, list) and bool(nested)
+    if has_top and has_nested:
+        raise RuntimeError("apply_advice: pass intents or plan.intents, not both.")
+    raw_intents = intents if has_top else nested
+    topic = arguments["topic"].strip() if isinstance(arguments.get("topic"), str) and arguments["topic"].strip() else None
+    index = 0
+    if "index" in arguments and arguments["index"] is not None:
+        try:
+            index = int(arguments["index"])
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("apply_advice.index must be an integer.") from exc
+    try:
+        return apply_advice(
+            request_fn,
+            intents=raw_intents if isinstance(raw_intents, list) else None,
+            plan_label=label,
+            question=question,
+            topic=topic,
+            index=index,
+            dry_run=dry,
+        )
+    except UnsupportedIntent as exc:
+        raise RuntimeError(str(exc)) from exc
+
+
+def _capture_project_version(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    snapshot = _mcp_snapshot(request_fn, attach_analysis=False)
+    name = arguments.get("name") if isinstance(arguments.get("name"), str) else None
+    notes = arguments.get("notes") if isinstance(arguments.get("notes"), str) else ""
+    try:
+        record = capture_version(snapshot, name=name, notes=notes)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return {"mutated": False, "version": record}
+
+
+def _restore_project_version(arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    query = arguments.get("version", arguments.get("name"))
+    if not isinstance(query, str) or not query.strip():
+        raise RuntimeError("restore_project_version.version is required.")
+    dry = bool(arguments.get("dryRun", arguments.get("dry_run")))
+    snapshot = _mcp_snapshot(request_fn, attach_analysis=False)
+    try:
+        return restore_version(snapshot, query.strip(), request_fn, dry_run=dry)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestFn = request) -> dict[str, Any]:
@@ -478,47 +1057,75 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         return _update_track(arguments, request_fn)
     if name == "create_section":
         return _create_section(arguments, request_fn)
+    if name == "update_section":
+        return _update_section(arguments, request_fn)
     if name == "create_chord_progression":
         return _create_chord_progression(arguments, request_fn)
     if name == "apply_mix":
-        return _require(
-            request_fn(
-                "apply_mix",
-                _copy(arguments, ("intent", "target", "trackId", "amount", "pan", "band", "other", "destName")),
-            ),
-            name,
+        parameters = _copy(arguments, ("intent", "amount", "pan", "band"))
+        has_query = (
+            (isinstance(arguments.get("trackId"), str) and str(arguments["trackId"]).startswith("track_"))
+            or (isinstance(arguments.get("target"), str) and str(arguments["target"]).strip())
         )
+        if has_query:
+            track_id = _resolve_mcp_track(arguments, request_fn, required=True)
+            if track_id:
+                parameters["trackId"] = track_id
+        other = arguments.get("other")
+        other_id = _resolve_named_id(other, request_fn, required=False)
+        if other_id:
+            parameters["otherTrackId"] = other_id
+        elif isinstance(other, str) and other.strip():
+            parameters["other"] = other
+        dest = arguments.get("destName")
+        dest_id = _resolve_named_id(dest, request_fn, required=False)
+        if dest_id:
+            parameters["destTrackId"] = dest_id
+        elif isinstance(dest, str) and dest.strip():
+            parameters["destName"] = dest
+        return _require(request_fn("apply_mix", parameters), name)
     if name == "apply_sound":
-        return _require(
-            request_fn(
-                "apply_sound",
-                _copy(
-                    arguments,
-                    ("intent", "target", "trackId", "amount", "plugin", "source", "sourceTrackId"),
-                ),
-            ),
-            name,
-        )
+        parameters = _copy(arguments, ("intent", "amount", "plugin", "sourceTrackId"))
+        track_id = _resolve_mcp_track(arguments, request_fn, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        source = arguments.get("source")
+        source_id = _resolve_named_id(source, request_fn, required=False)
+        if source_id:
+            parameters["sourceTrackId"] = source_id
+        elif isinstance(source, str) and source.strip():
+            parameters["source"] = source
+        return _require(request_fn("apply_sound", parameters), name)
     if name == "apply_effect_automation":
-        return _require(
-            request_fn(
-                "apply_effect_automation",
-                _copy(
-                    arguments,
-                    (
-                        "intent",
-                        "target",
-                        "trackId",
-                        "sectionType",
-                        "sectionId",
-                        "occurrence",
-                        "amount",
-                        "bars",
-                    ),
-                ),
+        parameters = _copy(
+            arguments,
+            (
+                "intent",
+                "sectionType",
+                "sectionId",
+                "occurrence",
+                "amount",
+                "bars",
             ),
-            name,
         )
+        track_id = _resolve_mcp_track(arguments, request_fn, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        if (
+            _present(arguments, "startBar")
+            or _present(arguments, "endBar")
+            or _present(arguments, "lengthBars")
+            or _present(arguments, "lastBars")
+            or _present(arguments, "useSelection")
+            or _present(arguments, "sectionName")
+        ):
+            resolved = _resolve_tool_range(arguments, request_fn)
+            _apply_start(parameters, resolved)
+            if "lengthBars" in resolved and "bars" not in parameters:
+                parameters["lengthBars"] = resolved["lengthBars"]
+            elif "lengthSeconds" in resolved:
+                parameters["lengthSeconds"] = resolved["lengthSeconds"]
+        return _require(request_fn("apply_effect_automation", parameters), name)
     if name == "apply_arrangement":
         return _require(
             request_fn(
@@ -534,6 +1141,14 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         return _create_accompaniment(arguments, request_fn)
     if name == "create_midi_part":
         return _create_midi_part(arguments, request_fn)
+    if name == "apply_production_plan":
+        return _apply_production_plan(arguments, request_fn)
+    if name == "apply_advice":
+        return _apply_advice(arguments, request_fn)
+    if name == "capture_project_version":
+        return _capture_project_version(arguments, request_fn)
+    if name == "restore_project_version":
+        return _restore_project_version(arguments, request_fn)
     if name == "undo":
         return _require(request_fn("undo", None), name)
     if name == "redo":

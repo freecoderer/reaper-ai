@@ -6,13 +6,14 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests" / "unit"))
 
-from agent.mcp.server import all_tools, dispatch_tool  # noqa: E402
+from agent.mcp.server import SERVER_VERSION, all_tools, dispatch_tool  # noqa: E402
 from agent.mcp.tools_read import call_read  # noqa: E402
 from agent.mcp.tools_write import WRITE_TOOLS, call_write  # noqa: E402
 from agent.mcp.reaper_client import ReaperConfigError, reaper_host  # noqa: E402
@@ -32,10 +33,20 @@ def check(cond: bool, message: str, payload: object | None = None) -> None:
 
 
 def main() -> int:
+    handle = tempfile.NamedTemporaryFile(prefix="reaper-ai-mcp-versions-", suffix=".json", delete=False)
+    handle.close()
+    os.environ["REAPER_AI_VERSIONS_PATH"] = handle.name
     names = {tool["name"] for tool in all_tools()}
     check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
-    check(len(names) == 18, "exactly 18 tools", sorted(names))
-    check("apply_project_settings" in names, "tempo tool", sorted(names))
+    check(len(names) == 28, "exactly 28 tools", sorted(names))
+    check(SERVER_VERSION == "0.23.0", "MCP version", SERVER_VERSION)
+    check("advise_project" in names, "advisor tool", sorted(names))
+    check("apply_production_plan" in names, "production macro tool", sorted(names))
+    check("apply_advice" in names, "apply_advice tool", sorted(names))
+    check("capture_project_version" in names and "restore_project_version" in names, "version write tools", sorted(names))
+    check("list_project_versions" in names and "diff_project_versions" in names, "version read tools", sorted(names))
+    check("create_section" in names, "section create", sorted(names))
+    check("update_section" in names, "section update", sorted(names))
     check("undo" in names and "redo" in names, "undo/redo tools", sorted(names))
 
     descriptions = {tool["name"]: str(tool.get("description") or "") for tool in WRITE_TOOLS}
@@ -55,7 +66,27 @@ def main() -> int:
     def fake_request(command_type: str, parameters: dict | None = None) -> dict:
         calls.append((command_type, parameters))
         if command_type == "get_project_snapshot":
-            return {"success": True, "result": {"kind": "ProjectSnapshot", "readOnly": True, "tracks": []}}
+            return {
+                "success": True,
+                "result": {
+                    "kind": "ProjectSnapshot",
+                    "readOnly": True,
+                    "tracks": [
+                        {"id": "track_a", "name": "asdf", "index": 0, "volume": 1.0, "items": []},
+                        {"id": "track_b", "name": "asdf", "index": 1, "volume": 1.0, "items": []},
+                        {"id": "track_s", "name": "Lead Synth", "index": 2, "volume": 1.0, "items": []},
+                        {"id": "track_p", "name": "Piano", "index": 3, "volume": 1.0, "items": []},
+                    ],
+                    "sections": [],
+                    "analysis": {
+                        "sourceKind": "midi",
+                        "harmony": {
+                            "key": {"root": "A", "mode": "minor", "confidence": 1.0},
+                            "chords": [{"symbol": "Am"}],
+                        },
+                    },
+                },
+            }
         if command_type == "analyze_source":
             return {"success": True, "result": {"sourceKind": "midi", "bpm": 120}}
         if command_type == "transform_section":
@@ -72,6 +103,8 @@ def main() -> int:
             return {"success": True, "result": {"instruction": parameters.get("instruction"), "results": []}}
         if command_type == "create_section":
             return {"success": True, "result": {"sectionId": "section_1", "name": parameters.get("name")}}
+        if command_type == "update_section":
+            return {"success": True, "result": {"sectionId": parameters.get("sectionId"), "name": parameters.get("name")}}
         if command_type == "create_chord_progression":
             return {"success": True, "result": {"key": parameters.get("key"), "progression": parameters.get("progression")}}
         if command_type == "create_midi_part":
@@ -86,6 +119,14 @@ def main() -> int:
 
     midi = call_read("analyze_selected_midi", {}, fake_request)
     check(midi["sourceKind"] == "midi", "midi analysis", midi)
+
+    before = len(calls)
+    advice = call_read("advise_project", {"question": "What key is this?"}, fake_request)
+    check(advice.get("readOnly") is True and advice.get("mutated") is False, "advisor read-only", advice)
+    check(any(row.get("kind") == "FACT" and "A minor" in str(row.get("text")) for row in advice.get("observations") or []), "advisor key FACT", advice)
+    advice_types = [row[0] for row in calls[before:]]
+    check(advice_types == ["get_project_snapshot"], "advisor only snapshots", calls[before:])
+    check(all(row[0] not in {"create_midi_part", "apply_sound", "create_track"} for row in calls[before:]), "advisor must not write")
 
     def audio_request(command_type: str, parameters: dict | None = None) -> dict:
         return {"success": True, "result": {"sourceKind": "audio"}}
@@ -137,6 +178,60 @@ def main() -> int:
     check(params.get("lengthBars") == 8.0, "section lengthBars", params)
     check(params.get("start") == {"bar": 1, "beat": 1, "tick": 0}, "section default start", params)
 
+    hit = call_read("resolve_target", {"query": "두 번째 asdf"}, fake_request)
+    check(hit.get("trackId") == "track_b", "second asdf", hit)
+    synth = call_read("resolve_target", {"query": "last synth"}, fake_request)
+    check(synth.get("trackId") == "track_s", "last synth is not piano", synth)
+    try:
+        call_read("resolve_target", {"query": "asdf"}, fake_request)
+        fail("duplicate asdf must be ambiguous")
+    except RuntimeError as exc:
+        check("Ambiguous" in str(exc) or "occurrence" in str(exc).lower(), "ask when ambiguous", str(exc))
+
+    musical = call_read("resolve_musical_context", {}, fake_request)
+    check(musical.get("key") == "A" and musical.get("kind") == "FACT", "midi harmony is FACT", musical)
+    explicit = call_read("resolve_musical_context", {"key": "D", "attachAnalysis": False}, fake_request)
+    check(explicit.get("key") == "D" and explicit.get("kind") == "FACT", "explicit key wins", explicit)
+
+    calls.clear()
+    by_name = call_write("update_track", {"target": "두 번째 asdf", "volume": 0.4}, fake_request)
+    check(by_name.get("trackId") == "track_b", "update_track target", by_name)
+    check(any(row[0] == "set_track_volume" and (row[1] or {}).get("trackId") == "track_b" for row in calls), "resolved volume", calls)
+
+    calls.clear()
+    resized = call_write(
+        "update_section",
+        {"sectionId": "section_1", "name": "Dream Verse", "lengthBars": 16},
+        fake_request,
+    )
+    check(resized.get("name") == "Dream Verse", "update_section rename", resized)
+    update_call = next(row for row in calls if row[0] == "update_section")
+    check((update_call[1] or {}).get("lengthBars") == 16.0, "update_section lengthBars", update_call)
+
+    calls.clear()
+    part_range = call_write(
+        "create_midi_part",
+        {"role": "melody", "startBar": 1, "endBar": 8},
+        fake_request,
+    )
+    check(part_range.get("role") == "melody", "ranged midi part", part_range)
+    part_call = next(row for row in calls if row[0] == "create_midi_part")
+    part_params = part_call[1] or {}
+    check(part_params.get("start") == {"bar": 1, "beat": 1, "tick": 0}, "midi part bars 1-8 start", part_params)
+    check(part_params.get("bars") == 8.0, "midi part bars 1-8 duration", part_params)
+
+    calls.clear()
+    chords_range = call_write(
+        "create_chord_progression",
+        {"key": "A", "startBar": 1, "endBar": 8},
+        fake_request,
+    )
+    check(chords_range.get("key") == "A", "ranged chords", chords_range)
+    chord_call = next(row for row in calls if row[0] == "create_chord_progression")
+    chord_params = chord_call[1] or {}
+    check(chord_params.get("start") == {"bar": 1, "beat": 1, "tick": 0}, "chords bars 1-8 start", chord_params)
+    check(chord_params.get("bars") == 8.0, "chords bars 1-8 duration", chord_params)
+
     chords = call_write("create_chord_progression", {"key": "A", "bars": 8}, fake_request)
     check(chords.get("progression") == ["I", "V", "vi", "IV"], "default progression", chords)
 
@@ -154,6 +249,88 @@ def main() -> int:
 
     drums = call_write("create_accompaniment", {"roles": ["drums"], "trackId": "track_src"}, fake_request)
     check(isinstance(drums, dict), "drums accompaniment still maps", drums)
+
+    try:
+        call_write("apply_production_plan", {"macro": "dream_pop_verse", "intents": [{"type": "SetTempo", "bpm": 100}]}, fake_request)
+        fail("macro and intents together must fail")
+    except RuntimeError as exc:
+        check("not both" in str(exc), "xor error", str(exc))
+
+    try:
+        call_write("apply_production_plan", {}, fake_request)
+        fail("missing macro and intents must fail")
+    except RuntimeError as exc:
+        check("requires macro" in str(exc), "missing plan error", str(exc))
+
+    before = len(calls)
+    dry = call_write("apply_production_plan", {"macro": "dream_pop_verse", "dryRun": True}, fake_request)
+    check(dry.get("applied") is False, "dryRun not applied", dry)
+    check(isinstance(dry.get("stages"), list) and dry["stages"], "dryRun stages", dry)
+    dry_types = [row[0] for row in calls[before:]]
+    check(dry_types == ["get_project_snapshot"], "dryRun only snapshots", calls[before:])
+    sound = next(command for command in dry.get("commands") or [] if command.get("type") == "apply_sound")
+    check(sound.get("parameters", {}).get("target") == "Dream Pad", "dryRun sound target", sound)
+
+    before = len(calls)
+    applied = call_write("apply_production_plan", {"macro": "dream_pop_verse"}, fake_request)
+    check(applied.get("applied") is True, "macro applied", applied)
+    applied_types = [row[0] for row in calls[before:]]
+    check(applied_types[0] == "get_project_snapshot", "apply reads snapshot first", applied_types)
+    check("execute_transaction" in applied_types, "macro uses one transaction", applied_types)
+    check("create_section" not in applied_types, "create_section is nested, not a top-level tool", applied_types)
+    tx = next(row for row in calls[before:] if row[0] == "execute_transaction")
+    nested = (tx[1] or {}).get("commands") or []
+    nested_types = [item.get("type") for item in nested]
+    check(nested_types[0] == "create_section", "nested section first", nested_types)
+    check(nested_types.count("create_midi_part") == 2, "nested pad and melody", nested_types)
+    check("apply_sound" in nested_types and "apply_mix" in nested_types, "nested mix/sound", nested_types)
+    check(len(nested) <= 32, "under 32-command cap", nested)
+
+    try:
+        call_write("apply_advice", {"intents": [{"type": "MakeQuieter", "target": "Lead Synth", "factor": 0.5}], "question": "analyze"}, fake_request)
+        fail("apply_advice intents and question together must fail")
+    except RuntimeError as exc:
+        check("not both" in str(exc), "apply_advice xor", str(exc))
+
+    try:
+        call_write("apply_advice", {}, fake_request)
+        fail("missing apply_advice payload must fail")
+    except RuntimeError as exc:
+        check("requires suggestion" in str(exc) or "intents" in str(exc).lower(), "apply_advice missing", str(exc))
+
+    before = len(calls)
+    advice_dry = call_write(
+        "apply_advice",
+        {"intents": [{"type": "MakeQuieter", "target": "Lead Synth", "factor": 0.5}], "dryRun": True},
+        fake_request,
+    )
+    check(advice_dry.get("applied") is False, "apply_advice dryRun not applied", advice_dry)
+    check(advice_dry.get("verification", {}).get("applied") is False, "dryRun verification", advice_dry)
+    dry_types = [row[0] for row in calls[before:]]
+    check(dry_types == ["get_project_snapshot"], "apply_advice dryRun only snapshots", dry_types)
+
+    before = len(calls)
+    advice_apply = call_write(
+        "apply_advice",
+        {
+            "intents": [
+                {"type": "MakeQuieter", "target": "Lead Synth", "factor": 0.5},
+                {"type": "MakeQuieter", "target": "Piano", "factor": 0.5},
+            ]
+        },
+        fake_request,
+    )
+    check(advice_apply.get("applied") is True, "apply_advice applied", advice_apply)
+    check(isinstance(advice_apply.get("verification"), dict), "apply_advice verification", advice_apply)
+    applied_types = [row[0] for row in calls[before:]]
+    check(applied_types[0] == "get_project_snapshot", "apply_advice reads before", applied_types)
+    check("execute_transaction" in applied_types, "apply_advice uses one transaction for two commands", applied_types)
+    check(applied_types[-1] == "get_project_snapshot", "apply_advice reads after", applied_types)
+
+    captured = call_write("capture_project_version", {"name": "A", "notes": "mcp unit"}, fake_request)
+    check(captured.get("mutated") is False, "capture not a REAPER mutation", captured)
+    listed = call_read("list_project_versions", {}, fake_request)
+    check(any(row.get("name") == "A" for row in listed.get("versions") or []), "list captured A", listed)
 
     arranged = call_write("apply_arrangement", {"transform": "increase_energy", "sectionType": "chorus"}, fake_request)
     check(arranged["transform"] == "increase_energy", "arrangement maps to transform_section", arranged)

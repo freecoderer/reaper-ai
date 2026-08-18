@@ -4,11 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent.advisor import (
+    advise_snapshot,
+    match_advisor_question,
+    match_apply_advice_utterance,
+    match_capture_version_utterance,
+    match_restore_version_utterance,
+)
+from agent.apply_advice import apply_advice
 from agent.compiler import compile_plan
 from agent.context import ConversationContext
 from agent.planner import plan_utterance
 from agent.schemas import UnsupportedIntent
 from agent.summary import summarize_project
+from agent.versions import capture_version, restore_version
 
 
 class AgentError(RuntimeError):
@@ -23,6 +32,7 @@ class ConversationAgent:
         self.client = client
         self.provider = provider
         self.context = ConversationContext()
+        self.last_advice: dict[str, Any] | None = None
 
     def _request(self, command_type: str, parameters: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
@@ -65,6 +75,8 @@ class ConversationAgent:
             command = commands[0]
             result = self._require(command["type"], command.get("parameters"))
             return [result]
+        if len(commands) > 32:
+            raise AgentError("Production plan exceeds execute_transaction's 32-command cap.", "INVALID_PLAN")
 
         nested = []
         for command in commands:
@@ -83,10 +95,150 @@ class ConversationAgent:
                 flattened.append(nested_result["result"])
         return flattened
 
+    def _inspect_advice(self) -> dict[str, Any]:
+        try:
+            state = self._require("get_project_snapshot", {"attachAnalysis": True})
+        except AgentError:
+            return self._inspect()
+        self.context.prune(state)
+        return state
+
     def say(self, utterance: str) -> dict[str, Any]:
         text = utterance.strip()
         if not text:
             raise AgentError("Utterance is empty.", "INVALID_PLAN")
+
+        from prototype.parse import match_prototype_utterance
+        from prototype.engine import PrototypeError, run_prototype
+
+        if match_prototype_utterance(text):
+            import sys
+
+            def progress(message: str) -> None:
+                print(message, file=sys.stderr, flush=True)
+
+            try:
+                payload = run_prototype(text, self._request, progress=progress)
+            except PrototypeError as exc:
+                raise AgentError(str(exc), "PROTOTYPE", exc.payload) from exc
+            verified = self._inspect()
+            self.context.prune(verified)
+            return {
+                "utterance": text,
+                "plan": {"plan": "Prototype audible melody.", "intents": []},
+                "commands": [],
+                "results": [payload],
+                "prototype": payload,
+                "context": self.context.snapshot(),
+                "project": summarize_project(verified),
+                "verified": {
+                    "tempo": verified.get("tempo"),
+                    "trackCount": len(verified.get("tracks") or []),
+                    "mutated": True,
+                    "noteCount": payload.get("noteCount"),
+                    "instrument": payload.get("instrument"),
+                },
+            }
+
+        capture_name = match_capture_version_utterance(text)
+        if capture_name is not None:
+            state = self._inspect_advice()
+            try:
+                record = capture_version(state, name=capture_name or None)
+            except ValueError as exc:
+                raise AgentError(str(exc), "INVALID_PLAN") from exc
+            return {
+                "utterance": text,
+                "plan": {"plan": f"Capture version {record.get('name')}.", "intents": []},
+                "commands": [],
+                "results": [record],
+                "version": record,
+                "context": self.context.snapshot(),
+                "project": summarize_project(state),
+                "verified": {
+                    "tempo": state.get("tempo"),
+                    "trackCount": len(state.get("tracks") or []),
+                    "mutated": False,
+                },
+            }
+
+        restore_name = match_restore_version_utterance(text)
+        if restore_name:
+            state = self._inspect_advice()
+            try:
+                payload = restore_version(state, restore_name, self._request)
+            except ValueError as exc:
+                raise AgentError(str(exc), "INVALID_PLAN") from exc
+            verified = self._inspect()
+            self.context.prune(verified)
+            return {
+                "utterance": text,
+                "plan": {"plan": f"Restore version {restore_name}.", "intents": []},
+                "commands": payload.get("commands") or [],
+                "results": [payload],
+                "version": payload.get("version"),
+                "context": self.context.snapshot(),
+                "project": summarize_project(verified),
+                "verified": {
+                    "tempo": verified.get("tempo"),
+                    "trackCount": len(verified.get("tracks") or []),
+                    "mutated": bool(payload.get("applied")),
+                },
+            }
+
+        if match_apply_advice_utterance(text):
+            if not self.last_advice:
+                raise AgentError(
+                    "No pending advice to apply. Ask for analysis first.",
+                    "INVALID_PLAN",
+                )
+            state = self._inspect_advice()
+            try:
+                payload = apply_advice(
+                    self._request,
+                    advice=self.last_advice,
+                    snapshot=state,
+                )
+            except UnsupportedIntent as exc:
+                raise AgentError(str(exc), getattr(exc, "code", "UNSUPPORTED_INTENT")) from exc
+            verified = self._inspect()
+            self.context.prune(verified)
+            verification = payload.get("verification") if isinstance(payload.get("verification"), dict) else {}
+            return {
+                "utterance": text,
+                "advice": self.last_advice,
+                "plan": payload.get("plan") or {"plan": "Apply advisor suggestion.", "intents": []},
+                "commands": payload.get("commands") or [],
+                "results": [payload],
+                "context": self.context.snapshot(),
+                "project": summarize_project(verified),
+                "verified": {
+                    "tempo": verified.get("tempo"),
+                    "trackCount": len(verified.get("tracks") or []),
+                    "mutated": bool(verification.get("changed")),
+                    "verification": verification,
+                },
+            }
+
+        if match_advisor_question(text):
+            state = self._inspect_advice()
+            report = advise_snapshot(state, question=text)
+            self.last_advice = report.to_dict()
+            verified = self._inspect()
+            return {
+                "utterance": text,
+                "advice": self.last_advice,
+                "plan": {"plan": "Read-only advisor. No mutation.", "intents": []},
+                "commands": [],
+                "results": [self.last_advice],
+                "context": self.context.snapshot(),
+                "project": summarize_project(verified),
+                "verified": {
+                    "tempo": verified.get("tempo"),
+                    "trackCount": len(verified.get("tracks") or []),
+                    "mutated": False,
+                },
+            }
 
         state = self._inspect()
         try:

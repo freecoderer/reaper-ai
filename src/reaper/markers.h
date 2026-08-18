@@ -27,6 +27,7 @@ std::optional<MarkerInfo> find_marker(const std::string& marker_id);
 std::vector<MarkerInfo> list_markers();
 
 std::optional<RegionInfo> create_region(const std::string& name, double start_seconds, double end_seconds);
+bool update_region(const std::string& region_id, const std::string& name, double start_seconds, double end_seconds);
 bool delete_region(const std::string& region_id);
 std::optional<RegionInfo> find_region(const std::string& region_id);
 std::vector<RegionInfo> list_regions();

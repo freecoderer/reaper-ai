@@ -40,6 +40,12 @@ tests=(
   tests/e2e/test_transactions.py
   tests/e2e/test_music.py
   tests/e2e/test_midi_part.py
+  tests/e2e/test_authoring.py
+  tests/e2e/test_targets.py
+  tests/e2e/test_macros.py
+  tests/e2e/test_advisor.py
+  tests/e2e/test_apply_advice.py
+  tests/e2e/test_versions.py
   tests/e2e/test_nl.py
   tests/e2e/test_analysis.py
   tests/e2e/test_accompaniment.py

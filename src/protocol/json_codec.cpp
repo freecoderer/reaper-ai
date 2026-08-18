@@ -226,6 +226,18 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
       }
       parse_time_spec(params, command.create_section.time);
       return DecodeResult{true, command, {}};
+    case CommandType::UpdateSection:
+      if (params.contains("sectionId") && params["sectionId"].is_string()) {
+        command.update_section.section_id = params["sectionId"].get<std::string>();
+      }
+      if (params.contains("name") && params["name"].is_string()) {
+        command.update_section.name = params["name"].get<std::string>();
+      }
+      if (params.contains("type") && params["type"].is_string()) {
+        command.update_section.section_type = params["type"].get<std::string>();
+      }
+      parse_time_spec(params, command.update_section.time);
+      return DecodeResult{true, command, {}};
     case CommandType::DeleteSection:
       if (params.contains("sectionId") && params["sectionId"].is_string()) {
         command.delete_section.section_id = params["sectionId"].get<std::string>();

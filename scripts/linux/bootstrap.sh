@@ -173,6 +173,12 @@ bootstrap_plugin() {
   echo "==> unit tests"
   ctest --test-dir "$ROOT/$BUILD_DIR" --output-on-failure
   "$PYTHON" "$ROOT/tests/unit/test_agent.py"
+  "$PYTHON" "$ROOT/tests/unit/test_range.py"
+  "$PYTHON" "$ROOT/tests/unit/test_targets.py"
+  "$PYTHON" "$ROOT/tests/unit/test_macros.py"
+  "$PYTHON" "$ROOT/tests/unit/test_advisor.py"
+  "$PYTHON" "$ROOT/tests/unit/test_apply_advice.py"
+  "$PYTHON" "$ROOT/tests/unit/test_versions.py"
   "$PYTHON" "$ROOT/tests/unit/test_frontend_api.py"
 
   if (( START_REAPER )); then

@@ -16,6 +16,8 @@
 #define REAPERAPI_WANT_DeleteTrack
 #define REAPERAPI_WANT_DeleteTrackMediaItem
 #define REAPERAPI_WANT_EnumProjectMarkers2
+#define REAPERAPI_WANT_GetSet_LoopTimeRange2
+#define REAPERAPI_WANT_SetProjectMarker3
 #define REAPERAPI_WANT_GetActiveTake
 #define REAPERAPI_WANT_GetAppVersion
 #define REAPERAPI_WANT_GetMediaItemInfo_Value

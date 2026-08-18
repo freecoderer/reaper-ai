@@ -64,7 +64,7 @@ Result:
 {
   "ok": true,
   "extension": "reaper_production_os",
-  "version": "0.17.0"
+  "version": "0.18.0"
 }
 ```
 
@@ -254,13 +254,16 @@ Result includes inspector fields plus:
   "readOnly": true,
   "project": {
     "extension": "reaper_production_os",
-    "extensionVersion": "0.17.0"
+    "extensionVersion": "0.18.0"
   },
   "selection": {
     "trackIds": [],
     "itemIds": [],
     "primaryItemId": "item_...",
-    "primaryTrackId": "track_..."
+    "primaryTrackId": "track_...",
+    "timeStartSeconds": 0.0,
+    "timeEndSeconds": 0.0,
+    "hasTimeSelection": false
   },
   "plugins": [],
   "history": { "transactions": [] },
@@ -945,6 +948,24 @@ Result:
 Missing/invalid type → `VALIDATION_ERROR`.
 Undo block: `AI: Create section`.
 
+### `update_section`
+
+Rename and/or resize an existing logical section (region + ext state). Provide `sectionId` plus at least one of `name`, `type`, or a time range. Omitted start keeps the current start; omitted length keeps the current length.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `sectionId` | string | required, `section_...` |
+| `name` | string | optional, 1–256 bytes, no NUL |
+| `type` | string | optional: same enum as `create_section` |
+| start / length | | same TimeSpec as `create_midi_item`; both optional independently |
+
+Result: same shape as `create_section`.
+
+Missing id → `SECTION_NOT_FOUND`. No fields to change → `VALIDATION_ERROR`.
+Undo block: `AI: Update section`.
+
 ### `delete_section`
 
 Parameters: `{ "sectionId": "section_..." }`
@@ -1229,7 +1250,7 @@ Connection + compact project summary (no MIDI note dumps).
   "connected": true,
   "executing": false,
   "extension": "reaper_production_os",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "provider": "matcher",
   "project": {
     "tempo": 92.0,

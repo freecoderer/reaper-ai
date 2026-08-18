@@ -2,7 +2,7 @@
 
 Natural-Language Music Production OS on REAPER. 장기 방향은 [PLAN.md](PLAN.md)를 따른다.
 
-Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00 capability parity와 CB-01 source-free MIDI(`create_midi_part`) 완료 (버전 0.17.0). Phase 19는 아직 시작하지 않는다. 현재 마일스톤은 CB-02 Project Authoring Basics (CB-00–CB-04가 Phase 19 앞의 capability closure). 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
+Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00–CB-04, Phase 19–21 완료 (C++ 0.18.0, MCP 0.23.0). Phase 22 Render + Mix Analysis는 아직 시작하지 않는다. 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
 
 Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP, 설치된 플러그인 레지스트리와 트랙 FX 검사/삽입/파라미터, capability로 플러그인을 고르는 Sound Design / Effects Engine MVP, 섹션·타임라인 기준 FX 오토메이션. LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
 
@@ -13,12 +13,12 @@ Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소
 → 18 Thin MCP Adapter             ← complete (0.16.0)
 → CB-00 Capability parity         ← complete
 → CB-01 Generative MIDI           ← complete (0.17.0)
-→ CB-02 Project authoring         ← current
-→ CB-03 Target / context resolver
-→ CB-04 Production macros
-→ 19 Personal AI Advisor          ← not started
-→ 20 Advice → Apply → Verify → Undo
-→ 21 Snapshot History
+→ CB-02 Project authoring         ← complete (0.18.0)
+→ CB-03 Target / context resolver ← complete (MCP 0.19.0)
+→ CB-04 Production macros         ← complete (MCP 0.20.0)
+→ 19 Personal AI Advisor          ← complete (MCP 0.21.0)
+→ 20 Advice → Apply → Verify → Undo ← complete (MCP 0.22.0)
+→ 21 Snapshot History             ← complete (MCP 0.23.0)
 → 22 Render + Mix Analysis
 → 23 Mastering MVP
 → 24–26 DSP Graph / JSFX / audio-reactive FX
@@ -77,13 +77,24 @@ REAPER_RESOURCE_PATH=<portable REAPER 폴더>
 
 이 환경은 Visual Studio 2026 Build Tools를 쓰므로 NMake로 빌드한다.
 
+로컬 Cursor 작업 뒤에 플러그인만 얹으려면 (Linux `deploy.sh`의 Windows 짝):
+
+```powershell
+cd D:\reaper-ai
+.\scripts\windows\deploy.ps1 -QuitReaper
+```
+
+REAPER가 켜져 있으면 DLL이 잠기므로 `-QuitReaper`가 필요하다. 저장하지 않은 프로젝트는 먼저 저장한다. git pull은 기본으로 하지 않는다 (이 PC가 편집기이기 때문). 받기만 하는 Windows 상자에서는 `-Pull`을 추가한다.
+
+수동 빌드:
+
 ```powershell
 cd D:\reaper-ai
 $vcvars = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "`"$vcvars`" && cmake -S . -B build -G `"NMake Makefiles`" -DCMAKE_BUILD_TYPE=Release && cmake --build build"
 ```
 
-성공하면 `reaper_production_os.dll`이 `%APPDATA%\REAPER\UserPlugins` 또는 `$env:REAPER_RESOURCE_PATH\UserPlugins`로 복사된다.
+성공하면 `reaper_production_os.dll`이 `%APPDATA%\REAPER\UserPlugins` 또는 `$env:REAPER_RESOURCE_PATH\UserPlugins`로 복사된다. REAPER가 실행 중이면 복사가 실패한다.
 
 ### Linux Hermes remote (Windows REAPER)
 
@@ -101,6 +112,7 @@ cmd /c "`"$vcvars`" && cmake -S . -B build -G `"NMake Makefiles`" -DCMAKE_BUILD_
 Windows 음악 PC:
 
 ```powershell
+.\scripts\windows\deploy.ps1 -QuitReaper
 .\scripts\windows\setup_reaper_remote.ps1 -Apply
 .\scripts\windows\test_reaper_remote.ps1
 ```
@@ -140,10 +152,17 @@ cmake --build build -j
 ```powershell
 ctest --test-dir build -C Release --output-on-failure
 python tests/unit/test_agent.py
+python tests/unit/test_range.py
+python tests/unit/test_targets.py
+python tests/unit/test_macros.py
+python tests/unit/test_advisor.py
+python tests/unit/test_apply_advice.py
+python tests/unit/test_versions.py
 python tests/unit/test_frontend_api.py
 python tests/unit/test_mcp.py
 python tests/unit/test_hermes_profile.py
 python tests/unit/test_linux_deploy.py
+python tests/unit/test_windows_deploy.py
 ```
 
 Linux:
@@ -151,10 +170,17 @@ Linux:
 ```bash
 ctest --test-dir build --output-on-failure
 python3 tests/unit/test_agent.py
+python3 tests/unit/test_range.py
+python3 tests/unit/test_targets.py
+python3 tests/unit/test_macros.py
+python3 tests/unit/test_advisor.py
+python3 tests/unit/test_apply_advice.py
+python3 tests/unit/test_versions.py
 python3 tests/unit/test_frontend_api.py
 python3 tests/unit/test_mcp.py
 python3 tests/unit/test_hermes_profile.py
 python3 tests/unit/test_linux_deploy.py
+python3 tests/unit/test_windows_deploy.py
 ```
 
 ## REAPER에서 확장 로드 확인
@@ -180,6 +206,12 @@ python tests/e2e/test_midi.py
 python tests/e2e/test_transactions.py
 python tests/e2e/test_music.py
 python tests/e2e/test_midi_part.py
+python tests/e2e/test_authoring.py
+python tests/e2e/test_targets.py
+python tests/e2e/test_macros.py
+python tests/e2e/test_advisor.py
+python tests/e2e/test_apply_advice.py
+python tests/e2e/test_versions.py
 python tests/e2e/test_nl.py
 python tests/e2e/test_analysis.py
 python tests/e2e/test_accompaniment.py
@@ -204,11 +236,14 @@ python -m agent "Make drums that fit this."
 python -m agent "Add a simple bass that follows this but stays out of the way."
 python -m agent "Give me drums and bass for this."
 python -m agent "Make the second chorus bigger."
+python -m agent "Make the second asdf quieter."
 python -m agent "The guitar is too forward. Move it back slightly."
 python -m agent "Make this guitar more dreamy and washed out."
 python -m agent "Make this guitar dreamy and distant."
 python -m agent "Increase reverb into the chorus."
 python -m agent "Only use the effect in the bridge."
+python -m agent "save this as A"
+python -m agent "I like A. Use that."
 ```
 
 로컬 프론트엔드 (확장 로드된 REAPER):

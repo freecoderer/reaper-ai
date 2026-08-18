@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from agent.context import ConversationContext
+from agent.macros import MACRO_DREAM_POP_CHORUS, MACRO_DREAM_POP_VERSE, expand_macro
 from agent.prompts import SYSTEM_PROMPT, build_user_prompt
 from agent.schemas import ProductionPlan, UnsupportedIntent, parse_production_plan
 from agent.text import normalize_utterance
@@ -14,7 +15,114 @@ _TEMPO = re.compile(
     r"^(?:please\s+)?set(?:\s+the)?\s+tempo\s+to\s+(\d+(?:\.\d+)?)\s*(?:bpm)?$",
     re.IGNORECASE,
 )
-_PIANO = re.compile(r"^(?:please\s+)?create(?:\s+a|\s+an)?\s+piano\s+track$", re.IGNORECASE)
+_TEMPO_KO = re.compile(
+    r"^(?:bpm(?:을|를)?\s*)?(\d+(?:\.\d+)?)\s*(?:bpm)?(?:으로|로)?\s*(?:바꿔|변경해|맞춰)(?:\s*(?:줘|주세요|요))?$"
+)
+_TRACK_EN = re.compile(
+    r"^(?:please\s+)?(?:create|add|make)(?:\s+me)?(?:\s+an|\s+a)?(?:\s+one)?\s+"
+    r"(piano|synth|guitar|bass|drums?|vocal|vocals|pad)\s+tracks?$",
+    re.IGNORECASE,
+)
+_TRACK_KO = re.compile(
+    r"^(피아노|신스|신디|기타|베이스|드럼|보컬|패드)\s*트랙(?:을|를)?\s*(?:하나\s*)?(?:만들어|추가해)(?:\s*(?:줘|주세요|요))?$"
+)
+_RENAME_EN = re.compile(
+    r"^(?:please\s+)?rename(?:\s+(?:the|this|that)(?:\s+last)?)?\s+track\s+to\s+(.+)$",
+    re.IGNORECASE,
+)
+_RENAME_KO = re.compile(
+    r"^트랙\s*이름을\s+(.+?)(?:으로|로)\s*(?:바꿔|변경해)(?:\s*(?:줘|주세요|요))?$"
+)
+_SECTION_EN = re.compile(
+    r"^(?:please\s+)?(?:create|add|make)(?:\s+an|\s+a)?"
+    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?"
+    r"\s+(intro|verse|pre[-\s]?chorus|chorus|bridge|outro)"
+    r"(?:\s+section)?$",
+    re.IGNORECASE,
+)
+_SECTION_KO = re.compile(
+    r"^(?:(\d+(?:\.\d+)?)\s*마디\s+)?"
+    r"(intro|verse|chorus|bridge|outro|pre[-\s]?chorus|"
+    r"인트로|벌스|버스|코러스|브리지|브릿지|아웃트로|프리코러스)"
+    r"(?:\s*(\d+(?:\.\d+)?)\s*마디)?"
+    r"(?:\s*(?:짜리|로|를|을|섹션))?"
+    r"\s*(?:만들어|추가해)(?:\s*(?:줘|주세요|요))?$"
+)
+_MACRO_EN = re.compile(
+    r"^(?:please\s+)?(?:create|make|write|add)(?:\s+me)?(?:\s+an|\s+a)?"
+    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?"
+    r"\s+dream[\s-]?pop"
+    r"\s+(verse|chorus)"
+    r"(?:\s+section)?$",
+    re.IGNORECASE,
+)
+_MACRO_KO = re.compile(
+    r"^(?:(\d+(?:\.\d+)?)\s*마디\s+)?"
+    r"드림\s*팝\s+"
+    r"(벌스|버스|코러스|verse|chorus)"
+    r"(?:\s*(?:를|을|짜리))?"
+    r"\s*(?:만들어|추가해|써)(?:\s*(?:줘|주세요|요))?$"
+)
+_UPDATE_SECTION_EN = re.compile(
+    r"^(?:please\s+)?(?:make|resize)(?:\s+the)?\s+"
+    r"(intro|verse|pre[-\s]?chorus|chorus|bridge|outro)"
+    r"(?:\s+section)?\s+(\d+(?:\.\d+)?)[\s-]*bars?(?:\s+long)?$",
+    re.IGNORECASE,
+)
+_UPDATE_SECTION_KO = re.compile(
+    r"^(intro|verse|chorus|bridge|outro|pre[-\s]?chorus|"
+    r"인트로|벌스|버스|코러스|브리지|브릿지|아웃트로|프리코러스)"
+    r"\s*(?:를|을)?\s*(\d+(?:\.\d+)?)\s*마디로\s*(?:늘려|줄여|바꿔|만들어)(?:\s*(?:줘|주세요|요))?$"
+)
+_BARS_SPAN = re.compile(r"(?:in|on)\s+bars?\s+(\d+)\s*[-–~]\s*(\d+)", re.IGNORECASE)
+_LAST_SPAN = re.compile(r"(?:in\s+)?(?:the\s+)?last\s+(\d+(?:\.\d+)?)\s+bars?", re.IGNORECASE)
+_SEL_SPAN = re.compile(r"(?:in|on)\s+(?:the\s+)?(?:current\s+)?selection", re.IGNORECASE)
+_IN_SECTION = re.compile(
+    r"(?:in|on)\s+(?:the\s+)?(intro|verse|pre[-\s]?chorus|chorus|bridge|outro)",
+    re.IGNORECASE,
+)
+_KO_SPAN = re.compile(r"(\d+)\s*[-–~]\s*(\d+)\s*마디(?:에|에서|로)?")
+_KO_LAST = re.compile(r"마지막\s*(\d+(?:\.\d+)?)\s*마디(?:에|에서)?")
+_KO_IN_SECTION = re.compile(
+    r"(인트로|벌스|버스|코러스|브리지|브릿지|아웃트로|verse|chorus)(?:에|에서)"
+)
+_TRACK_NAMES = {
+    "piano": "Piano",
+    "synth": "Synth",
+    "guitar": "Guitar",
+    "bass": "Bass",
+    "drum": "Drums",
+    "drums": "Drums",
+    "vocal": "Vocal",
+    "vocals": "Vocal",
+    "pad": "Pad",
+    "피아노": "Piano",
+    "신스": "Synth",
+    "신디": "Synth",
+    "기타": "Guitar",
+    "베이스": "Bass",
+    "드럼": "Drums",
+    "보컬": "Vocal",
+    "패드": "Pad",
+}
+_SECTION_NAMES = {
+    "intro": ("Intro", "intro"),
+    "verse": ("Verse", "verse"),
+    "chorus": ("Chorus", "chorus"),
+    "bridge": ("Bridge", "bridge"),
+    "outro": ("Outro", "outro"),
+    "pre_chorus": ("Pre-Chorus", "pre_chorus"),
+    "prechorus": ("Pre-Chorus", "pre_chorus"),
+    "pre chorus": ("Pre-Chorus", "pre_chorus"),
+    "인트로": ("Intro", "intro"),
+    "벌스": ("Verse", "verse"),
+    "버스": ("Verse", "verse"),
+    "코러스": ("Chorus", "chorus"),
+    "브리지": ("Bridge", "bridge"),
+    "브릿지": ("Bridge", "bridge"),
+    "아웃트로": ("Outro", "outro"),
+    "프리코러스": ("Pre-Chorus", "pre_chorus"),
+}
 _PROGRESSION = re.compile(
     r"^(?:please\s+)?create(?:\s+an|\s+a)?\s+(\d+(?:\.\d+)?)[\s-]*bars?\s+"
     r"([a-g](?:#|b)?)\s*(major|minor)?\s+chord\s+progression$",
@@ -43,15 +151,60 @@ _BASS = re.compile(
     r"(?:\s+that\s+fit(?:s)?\s+(?:this|it))?$",
     re.IGNORECASE,
 )
+# Melody/pad/chords/arp/counter-melody are never accompaniment. "dream pop" is
+# optional so "멜로디 만들어줘" / "create a melody" reach CreateMidiPart.
+# Bass stays on create_accompaniment unless the user says dream-pop / MIDI part.
 _MIDI_PART = re.compile(
-    r"^(?:please\s+)?(?:create|write|add|generate)(?:\s+an|\s+a)?"
-    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?\s+"
-    r"(?:dream[\s-]?pop\s+)"
-    r"(?:synth\s+)?"
-    r"(melody|bass(?:line)?|chords?|arpeggio|pad|counter[\s-]?melody)"
+    r"^(?:please\s+)?(?:create|write|add|generate|make)(?:\s+me)?"
+    r"(?:\s+an|\s+a)?"
+    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?"
+    r"(?:\s+dream[\s-]?pop)?"
+    r"(?:\s+synth)?"
+    r"\s+(melody|chords?|arpeggio|pad|counter[\s-]?melody|lead)"
     r"(?:\s+midi)?(?:\s+part)?$",
     re.IGNORECASE,
 )
+_MIDI_PART_BASS = re.compile(
+    r"^(?:please\s+)?(?:create|write|add|generate|make)(?:\s+me)?"
+    r"(?:\s+an|\s+a)?"
+    r"(?:\s+(\d+(?:\.\d+)?)[\s-]*bars?)?"
+    r"\s+dream[\s-]?pop\s+"
+    r"(?:synth\s+)?bass(?:line)?"
+    r"(?:\s+midi)?(?:\s+part)?$",
+    re.IGNORECASE,
+)
+_MIDI_PART_KO = re.compile(
+    r"^(?:(\d+(?:\.\d+)?)\s*마디\s+)?"
+    r"(?:드림\s*팝\s+)?"
+    r"(멜로디|리드|신스(?:\s*멜로디)?|코드|화음|아르페지오|패드|카운터\s*멜로디)"
+    r"(?:\s*(?:를|을))?"
+    r"\s*(?:만들어|생성해|써|넣어|추가해|작곡해)"
+    r"(?:\s*(?:줘|주세요|요))?"
+    r"$"
+)
+_MIDI_PART_ROLE_ALIASES = {
+    "bassline": "bass",
+    "chord": "chords",
+    "chords": "chords",
+    "countermelody": "counter_melody",
+    "counter_melody": "counter_melody",
+    "lead": "melody",
+    "synth": "melody",
+    "synth_melody": "melody",
+}
+_MIDI_PART_KO_ROLES = {
+    "멜로디": "melody",
+    "리드": "melody",
+    "신스": "melody",
+    "신스멜로디": "melody",
+    "신스 멜로디": "melody",
+    "코드": "chords",
+    "화음": "chords",
+    "아르페지오": "arpeggio",
+    "패드": "pad",
+    "카운터멜로디": "counter_melody",
+    "카운터 멜로디": "counter_melody",
+}
 _ORDINAL = r"(?P<ordinal>first|second|third|fourth|last|1st|2nd|3rd|4th)"
 _SECTION = r"(?P<section>intro|verse|pre-chorus|prechorus|pre chorus|pre_chorus|chorus|bridge|outro)"
 _BIGGER = re.compile(
@@ -88,6 +241,24 @@ _INSTR = r"(?:guitar|gtr|vocal|vox|voice|bass|kick|snare|drums?|piano|keys|synth
 _QUIETER_NAMED = re.compile(
     rf"^(?:please\s+)?make(?:\s+the)?\s+({_INSTR})\s+(?:a\s+(?:bit|little)\s+)?quieter$",
     re.IGNORECASE,
+)
+_RESOLVER_ORDINAL = (
+    r"(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last|"
+    r"첫\s*번째|두\s*번째|세\s*번째|네\s*번째|첫번째|두번째|마지막)"
+)
+_RESOLVER_SECTION = (
+    r"(?:intro|verse|pre[-\s]?chorus|chorus|bridge|outro|"
+    r"인트로|벌스|버스|코러스|브리지|브릿지|아웃트로)"
+)
+_QUIETER_RESOLVER = re.compile(
+    rf"^(?:please\s+)?(?:make\s+(?:the\s+)?)?"
+    rf"((?:{_RESOLVER_ORDINAL})\s+\S+|(?:{_RESOLVER_SECTION})\s+\S+)"
+    rf"\s+(?:a\s+(?:bit|little)\s+)?(?:quieter|softer)\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
+_KO_QUIETER_RESOLVER = re.compile(
+    rf"^((?:{_RESOLVER_ORDINAL}|{_RESOLVER_SECTION})\s+\S+?)(?:를|을)?\s*"
+    rf"(?:더\s*)?(?:조용히|작게)\s*(?:해(?:줘|라|요)?)?\s*$"
 )
 _BACKWARD_PUSH = re.compile(
     rf"^(?:please\s+)?(?:push|move|put)(?:\s+(?:this|the|that))?\s+({_INSTR})\s+"
@@ -258,7 +429,96 @@ def _bars_token(raw: str) -> float:
     return float(key)
 
 
-def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
+def _normalize_midi_part_role(raw: str) -> str:
+    key = raw.strip().lower().replace("-", " ")
+    collapsed = key.replace(" ", "")
+    if key in _MIDI_PART_KO_ROLES:
+        return _MIDI_PART_KO_ROLES[key]
+    if collapsed in _MIDI_PART_KO_ROLES:
+        return _MIDI_PART_KO_ROLES[collapsed]
+    ident = key.replace(" ", "_")
+    return _MIDI_PART_ROLE_ALIASES.get(ident, ident)
+
+
+def _plan_midi_part(role_raw: str, bars: str | None, range_fields: dict | None = None) -> ProductionPlan:
+    role = _normalize_midi_part_role(role_raw)
+    intent: dict = {"type": "CreateMidiPart", "role": role, "style": "dream_pop"}
+    if bars:
+        intent["bars"] = float(bars)
+    if range_fields:
+        intent.update(range_fields)
+    return parse_production_plan(
+        {
+            "plan": f"Create a source-free dream pop {role} MIDI part.",
+            "intents": [intent],
+        }
+    )
+
+
+def _section_pair(raw: str) -> tuple[str, str]:
+    key = raw.strip().lower().replace("-", "_")
+    key = re.sub(r"\s+", " ", key)
+    if key in _SECTION_NAMES:
+        return _SECTION_NAMES[key]
+    collapsed = key.replace(" ", "_")
+    return _SECTION_NAMES.get(collapsed, (raw.strip().title(), "custom"))
+
+
+def _peel_range(text: str) -> tuple[str, dict]:
+    fields: dict = {}
+    rest = text
+    match = _BARS_SPAN.search(rest)
+    if match:
+        fields["startBar"] = int(match.group(1))
+        fields["endBar"] = int(match.group(2))
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _KO_SPAN.search(rest)
+    if match and "startBar" not in fields:
+        fields["startBar"] = int(match.group(1))
+        fields["endBar"] = int(match.group(2))
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _LAST_SPAN.search(rest)
+    if match and "startBar" not in fields:
+        fields["lastBars"] = float(match.group(1))
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _KO_LAST.search(rest)
+    if match and "lastBars" not in fields and "startBar" not in fields:
+        fields["lastBars"] = float(match.group(1))
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _SEL_SPAN.search(rest)
+    if match and "startBar" not in fields and "lastBars" not in fields:
+        fields["useSelection"] = True
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _IN_SECTION.search(rest)
+    if match and "sectionType" not in fields:
+        _, section_type = _section_pair(match.group(1))
+        fields["sectionType"] = section_type
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    match = _KO_IN_SECTION.search(rest)
+    if match and "sectionType" not in fields:
+        _, section_type = _section_pair(match.group(1))
+        fields["sectionType"] = section_type
+        rest = (rest[: match.start()] + " " + rest[match.end() :]).strip()
+    rest = re.sub(r"\s+", " ", rest).strip(" ,")
+    return rest, fields
+
+
+def _with_range(intent: dict, range_fields: dict) -> dict:
+    merged = dict(intent)
+    merged.update(range_fields)
+    return merged
+
+
+def _location_range(range_fields: dict) -> dict:
+    """Bar/selection location only. Do not overwrite CreateSection.sectionType."""
+    return {
+        key: value
+        for key, value in range_fields.items()
+        if key in {"startBar", "endBar", "lastBars", "useSelection"}
+    }
+
+
+def match_mvp_utterance(utterance: str, project_state: dict[str, Any] | None = None) -> ProductionPlan | None:
     text = normalize_utterance(utterance)
     if not text:
         return None
@@ -270,9 +530,112 @@ def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
             {"plan": f"Set the project tempo to {bpm:g} BPM.", "intents": [{"type": "SetTempo", "bpm": bpm}]}
         )
 
-    if _PIANO.match(text):
+    tempo_ko = _TEMPO_KO.match(text)
+    if tempo_ko:
+        bpm = float(tempo_ko.group(1))
         return parse_production_plan(
-            {"plan": "Create a piano track.", "intents": [{"type": "CreateTrack", "name": "Piano"}]}
+            {"plan": f"Set the project tempo to {bpm:g} BPM.", "intents": [{"type": "SetTempo", "bpm": bpm}]}
+        )
+
+    track_en = _TRACK_EN.match(text)
+    if track_en:
+        name = _TRACK_NAMES[track_en.group(1).lower()]
+        return parse_production_plan(
+            {"plan": f"Create a {name} track.", "intents": [{"type": "CreateTrack", "name": name}]}
+        )
+
+    track_ko = _TRACK_KO.match(text)
+    if track_ko:
+        name = _TRACK_NAMES[track_ko.group(1)]
+        return parse_production_plan(
+            {"plan": f"Create a {name} track.", "intents": [{"type": "CreateTrack", "name": name}]}
+        )
+
+    raw = re.sub(r"[.!?]+$", "", utterance.strip())
+    rename_en = _RENAME_EN.match(raw)
+    if rename_en:
+        name = rename_en.group(1).strip().strip("\"'")
+        return parse_production_plan(
+            {
+                "plan": f"Rename the last track to {name}.",
+                "intents": [{"type": "RenameTrack", "name": name, "target": "last_track"}],
+            }
+        )
+
+    rename_ko = _RENAME_KO.match(raw)
+    if rename_ko:
+        name = rename_ko.group(1).strip().strip("\"'")
+        return parse_production_plan(
+            {
+                "plan": f"Rename the last track to {name}.",
+                "intents": [{"type": "RenameTrack", "name": name, "target": "last_track"}],
+            }
+        )
+
+    macro_en = _MACRO_EN.match(text)
+    if macro_en:
+        section = macro_en.group(2).lower()
+        name = MACRO_DREAM_POP_CHORUS if section == "chorus" else MACRO_DREAM_POP_VERSE
+        bars = float(macro_en.group(1)) if macro_en.group(1) else None
+        return expand_macro(name, project_state, bars=bars)
+
+    macro_ko = _MACRO_KO.match(text)
+    if macro_ko:
+        token = macro_ko.group(2).strip().lower()
+        name = MACRO_DREAM_POP_CHORUS if token in {"chorus", "코러스"} else MACRO_DREAM_POP_VERSE
+        bars = float(macro_ko.group(1)) if macro_ko.group(1) else None
+        return expand_macro(name, project_state, bars=bars)
+
+    section_core, range_fields = _peel_range(text)
+    section_en = _SECTION_EN.match(text) or _SECTION_EN.match(section_core)
+    if section_en:
+        display, section_type = _section_pair(section_en.group(2))
+        intent: dict = {"type": "CreateSection", "name": display, "sectionType": section_type}
+        if section_en.group(1):
+            intent["lengthBars"] = float(section_en.group(1))
+        intent = _with_range(intent, _location_range(range_fields))
+        return parse_production_plan({"plan": f"Create a {display} section.", "intents": [intent]})
+
+    section_ko = _SECTION_KO.match(text) or _SECTION_KO.match(section_core)
+    if section_ko:
+        display, section_type = _section_pair(section_ko.group(2))
+        intent = {"type": "CreateSection", "name": display, "sectionType": section_type}
+        bars = section_ko.group(1) or section_ko.group(3)
+        if bars:
+            intent["lengthBars"] = float(bars)
+        intent = _with_range(intent, _location_range(range_fields))
+        return parse_production_plan({"plan": f"Create a {display} section.", "intents": [intent]})
+
+    update_en = _UPDATE_SECTION_EN.match(text)
+    if update_en:
+        display, section_type = _section_pair(update_en.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Resize the {display} section.",
+                "intents": [
+                    {
+                        "type": "UpdateSection",
+                        "sectionType": section_type,
+                        "lengthBars": float(update_en.group(2)),
+                    }
+                ],
+            }
+        )
+
+    update_ko = _UPDATE_SECTION_KO.match(text)
+    if update_ko:
+        display, section_type = _section_pair(update_ko.group(1))
+        return parse_production_plan(
+            {
+                "plan": f"Resize the {display} section.",
+                "intents": [
+                    {
+                        "type": "UpdateSection",
+                        "sectionType": section_type,
+                        "lengthBars": float(update_ko.group(2)),
+                    }
+                ],
+            }
         )
 
     progression = _PROGRESSION.match(text)
@@ -305,6 +668,16 @@ def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
             }
         )
 
+    quieter_resolver = _QUIETER_RESOLVER.match(text) or _KO_QUIETER_RESOLVER.match(text)
+    if quieter_resolver:
+        target = quieter_resolver.group(1).strip()
+        return parse_production_plan(
+            {
+                "plan": f"Lower the {target} track volume.",
+                "intents": [{"type": "MakeQuieter", "target": target, "factor": 0.5}],
+            }
+        )
+
     quieter_named = _QUIETER_NAMED.match(text)
     if quieter_named:
         target = _mix_target_name(quieter_named.group(1))
@@ -318,26 +691,18 @@ def match_mvp_utterance(utterance: str) -> ProductionPlan | None:
     if _UNDO.match(text):
         return parse_production_plan({"plan": "Undo the last change.", "intents": [{"type": "Undo"}]})
 
-    midi_part = _MIDI_PART.match(text)
+    midi_core, range_fields = _peel_range(text)
+    midi_part = _MIDI_PART.match(text) or _MIDI_PART.match(midi_core)
     if midi_part:
-        role_raw = midi_part.group(2).lower().replace("-", "_").replace(" ", "_")
-        role = {
-            "bassline": "bass",
-            "chord": "chords",
-            "chords": "chords",
-            "countermelody": "counter_melody",
-            "counter_melody": "counter_melody",
-        }.get(role_raw, role_raw)
-        intent: dict = {"type": "CreateMidiPart", "role": role, "style": "dream_pop"}
-        bars = midi_part.group(1)
-        if bars:
-            intent["bars"] = float(bars)
-        return parse_production_plan(
-            {
-                "plan": f"Create a source-free dream pop {role} MIDI part.",
-                "intents": [intent],
-            }
-        )
+        return _plan_midi_part(midi_part.group(2), midi_part.group(1), range_fields)
+
+    midi_part_bass = _MIDI_PART_BASS.match(text) or _MIDI_PART_BASS.match(midi_core)
+    if midi_part_bass:
+        return _plan_midi_part("bass", midi_part_bass.group(1), range_fields)
+
+    midi_part_ko = _MIDI_PART_KO.match(text) or _MIDI_PART_KO.match(midi_core)
+    if midi_part_ko:
+        return _plan_midi_part(midi_part_ko.group(2), midi_part_ko.group(1), range_fields)
 
     if _DRUMS_AND_BASS.match(text):
         return parse_production_plan(
@@ -720,7 +1085,7 @@ def plan_utterance(
         raw = provider.complete(SYSTEM_PROMPT, user)
         return parse_production_plan(raw)
 
-    matched = match_mvp_utterance(utterance)
+    matched = match_mvp_utterance(utterance, project_state)
     if matched is None:
         raise UnsupportedIntent(
             "No planner matched this utterance. Use a supported phrase "

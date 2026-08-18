@@ -167,6 +167,24 @@ std::optional<RegionInfo> create_region(const std::string& name, double start_se
   return find_region(make_region_id(index));
 }
 
+bool update_region(const std::string& region_id, const std::string& name, double start_seconds, double end_seconds) {
+  int number = -1;
+  if (!parse_index_id(region_id, "region_", &number) || !SetProjectMarker3 || !find_region(region_id)) {
+    return false;
+  }
+  if (end_seconds <= start_seconds) {
+    return false;
+  }
+  {
+    UndoBlock undo("AI: Update region", UNDO_STATE_MISCCFG);
+    if (!SetProjectMarker3(nullptr, number, true, start_seconds, end_seconds, name.c_str(), 0)) {
+      return false;
+    }
+    refresh_markers();
+  }
+  return true;
+}
+
 bool delete_region(const std::string& region_id) {
   int number = -1;
   if (!parse_index_id(region_id, "region_", &number) || !DeleteProjectMarker) {

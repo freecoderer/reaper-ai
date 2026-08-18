@@ -5,11 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 from agent.context import ConversationContext
+from agent.music_context import resolve_musical_context
+from agent.range import RangeError, find_authoring_section, next_section_start_bar, resolve_range
 from agent.schemas import Intent, ProductionPlan, UnsupportedIntent
+from agent.targets import TargetError, resolve_target
 
 ALLOWED_COMMAND_TYPES = {
     "set_tempo",
     "create_track",
+    "rename_track",
+    "create_section",
+    "update_section",
     "create_chord_progression",
     "create_midi_part",
     "create_accompaniment",
@@ -68,21 +74,6 @@ INTENT_TO_MIX = {
     "IncreaseClarity": "increase_clarity",
 }
 
-_ROLE_ALIASES = {
-    "gtr": "guitar",
-    "guitars": "guitar",
-    "vox": "vocal",
-    "voice": "vocal",
-    "vocals": "vocal",
-    "singer": "vocal",
-    "drum": "drums",
-    "kit": "drums",
-    "bd": "kick",
-    "key": "keys",
-    "piano": "keys",
-    "synth": "keys",
-}
-
 
 def _track_volume(project_state: dict[str, Any], track_id: str) -> float:
     for track in project_state.get("tracks") or []:
@@ -94,60 +85,73 @@ def _track_volume(project_state: dict[str, Any], track_id: str) -> float:
     return 1.0
 
 
-def _role_key(value: str) -> str:
-    lowered = value.strip().lower()
-    return _ROLE_ALIASES.get(lowered, lowered)
-
-
-def _track_name_score(track_name: str, query: str) -> int:
-    name = (track_name or "").strip().lower()
-    raw = (query or "").strip().lower()
-    if not raw:
-        return 0
-    role = _role_key(raw)
-    if name == raw:
-        return 4
-    if role in name or name.find(raw) >= 0:
-        return 3 if name.startswith(raw) or name.startswith(role) else 2
-    name_role = _role_key(name)
-    if (role == "kick" and name_role == "drums") or (role == "drums" and name_role == "kick"):
-        return 1
-    return 0
-
-
 def _resolve_track_id(
     target: Any,
     context: ConversationContext,
     project_state: dict[str, Any],
     required: bool,
+    pending_names: set[str] | None = None,
 ) -> str | None:
-    if target in (None, "", "last", "last_track", "it", "that", "this"):
-        if context.last_track_id:
-            return context.last_track_id
-        if required:
-            raise CompileError("No track is in conversational context to resolve 'it'.")
+    if target is not None and not isinstance(target, (str, dict)):
+        raise CompileError("target must be a string or a track_... id.")
+    pending = {
+        name.strip().lower()
+        for name in (pending_names or set())
+        if isinstance(name, str) and name.strip()
+    }
+    if isinstance(target, str) and target.strip().lower() in pending:
         return None
-    if not isinstance(target, str):
-        raise CompileError("target must be last_track or a track_... id.")
-    if target.startswith("track_"):
-        return target
-    lowered = target.strip().lower()
-    best_id: str | None = None
-    best_score = 0
-    best_len = 10_000
-    for track in project_state.get("tracks") or []:
-        name = str(track.get("name") or "")
-        score = _track_name_score(name, lowered)
-        if score > best_score or (score == best_score and score > 0 and len(name) < best_len):
-            if isinstance(track.get("id"), str):
-                best_score = score
-                best_id = track["id"]
-                best_len = len(name)
-    if best_id and best_score > 0:
-        return best_id
-    if required:
-        raise CompileError(f"Could not resolve track target {target!r}.")
-    return None
+    query: Any = "last_track" if target in (None, "") else target
+    try:
+        hit = resolve_target(
+            query,
+            project_state,
+            last_track_id=context.last_track_id,
+            required=required,
+        )
+    except TargetError as exc:
+        raise CompileError(str(exc)) from exc
+    return hit.track_id if hit else None
+
+
+def _span_from_resolved(resolved: dict[str, Any]) -> tuple[float | None, float | None]:
+    start = resolved.get("startSeconds")
+    length = resolved.get("lengthSeconds")
+    try:
+        start_f = float(start) if start is not None else None
+        length_f = float(length) if length is not None else None
+    except (TypeError, ValueError):
+        return None, None
+    if start_f is None:
+        return None, None
+    if length_f is None:
+        return start_f, None
+    return start_f, start_f + length_f
+
+
+def _apply_musical(
+    parameters: dict[str, Any],
+    project_state: dict[str, Any],
+    fields: dict[str, Any],
+    *,
+    start_seconds: float | None = None,
+    end_seconds: float | None = None,
+    always_progression: bool = False,
+) -> None:
+    musical = resolve_musical_context(
+        project_state,
+        key=str(fields["key"]) if fields.get("key") else None,
+        mode=str(fields["mode"]) if fields.get("mode") else None,
+        progression=list(fields["progression"]) if fields.get("progression") else None,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+    )
+    parameters["key"] = musical.key
+    parameters["mode"] = musical.mode
+    if fields.get("progression"):
+        parameters["progression"] = list(fields["progression"])
+    elif always_progression or musical.progression:
+        parameters["progression"] = list(musical.progression or DEFAULT_PROGRESSION)
 
 
 def _resolve_source_ref(
@@ -225,28 +229,161 @@ def _resolve_section_params(
     return parameters
 
 
+_MIDI_DEFAULT_TRACK = {
+    "melody": "AI Melody",
+    "bass": "AI Bass",
+    "chords": "AI Chords",
+    "arpeggio": "AI Arpeggio",
+    "pad": "AI Pad",
+    "counter_melody": "AI Counter Melody",
+}
+
+
+def _created_track_names(intent: Intent) -> set[str]:
+    names: set[str] = set()
+    if intent.type == "CreateTrack" and isinstance(intent.fields.get("name"), str):
+        names.add(intent.fields["name"].strip().lower())
+    elif intent.type == "CreateMidiPart":
+        if isinstance(intent.fields.get("trackName"), str) and intent.fields["trackName"].strip():
+            names.add(intent.fields["trackName"].strip().lower())
+        else:
+            role = str(intent.fields.get("role") or "melody")
+            names.add(_MIDI_DEFAULT_TRACK.get(role, "AI Melody").lower())
+    elif intent.type == "CreateChordProgression":
+        if isinstance(intent.fields.get("trackName"), str) and intent.fields["trackName"].strip():
+            names.add(intent.fields["trackName"].strip().lower())
+        else:
+            names.add("ai chords")
+    return {name for name in names if name}
+
+
 def compile_intent(
     intent: Intent,
     context: ConversationContext,
     project_state: dict[str, Any],
+    pending_names: set[str] | None = None,
 ) -> list[dict[str, Any]]:
+    pending: set[str] = set() if pending_names is None else pending_names
     if intent.type == "SetTempo":
         return [{"type": "set_tempo", "parameters": {"bpm": float(intent.fields["bpm"])}}]
     if intent.type == "CreateTrack":
         return [{"type": "create_track", "parameters": {"name": intent.fields["name"]}}]
-    if intent.type == "CreateChordProgression":
-        parameters: dict[str, Any] = {
-            "key": intent.fields["key"],
-            "mode": intent.fields.get("mode") or "major",
-            "bars": float(intent.fields["bars"]),
-            "progression": intent.fields.get("progression") or list(DEFAULT_PROGRESSION),
+    if intent.type == "RenameTrack":
+        track_id = _resolve_track_id(intent.fields.get("target", "last_track"), context, project_state, pending_names=pending, required=True)
+        return [{"type": "rename_track", "parameters": {"trackId": track_id, "name": intent.fields["name"]}}]
+    if intent.type == "CreateSection":
+        parameters: dict[str, Any] = {"name": intent.fields["name"]}
+        if intent.fields.get("sectionType"):
+            parameters["type"] = str(intent.fields["sectionType"])
+        range_args = {
+            key: intent.fields[key]
+            for key in ("startBar", "endBar", "lengthBars", "lastBars", "useSelection")
+            if key in intent.fields
         }
+        if "endBar" in range_args:
+            range_args.pop("lengthBars", None)
+        if "lengthBars" not in range_args and "endBar" not in range_args and "lastBars" not in range_args:
+            range_args["lengthBars"] = 8.0
+        if "startBar" not in range_args and "lastBars" not in range_args and not range_args.get("useSelection"):
+            range_args["startBar"] = next_section_start_bar(project_state)
+        try:
+            resolved = resolve_range(range_args, project_state, bars_are_length=True)
+        except RangeError as exc:
+            raise CompileError(str(exc)) from exc
+        if "start" in resolved:
+            parameters["start"] = resolved["start"]
+        elif "startSeconds" in resolved:
+            parameters["startSeconds"] = resolved["startSeconds"]
+        else:
+            parameters["start"] = {"bar": next_section_start_bar(project_state), "beat": 1, "tick": 0}
+        if "lengthBars" in resolved:
+            parameters["lengthBars"] = resolved["lengthBars"]
+        elif "lengthSeconds" in resolved:
+            parameters["lengthSeconds"] = resolved["lengthSeconds"]
+        else:
+            parameters["lengthBars"] = 8.0
+        return [{"type": "create_section", "parameters": parameters}]
+    if intent.type == "UpdateSection":
+        section_id = intent.fields.get("sectionId")
+        if not isinstance(section_id, str) or not section_id.startswith("section_"):
+            try:
+                section = find_authoring_section(
+                    project_state,
+                    section_type=str(intent.fields["sectionType"]) if intent.fields.get("sectionType") else None,
+                    section_name=str(intent.fields["sectionName"]) if intent.fields.get("sectionName") else None,
+                    occurrence=int(intent.fields["occurrence"]) if "occurrence" in intent.fields else None,
+                )
+            except RangeError as exc:
+                raise CompileError(str(exc)) from exc
+            section_id = str(section.get("id") or "")
+        parameters = {"sectionId": section_id}
+        if intent.fields.get("name"):
+            parameters["name"] = str(intent.fields["name"])
+        if intent.fields.get("newType"):
+            parameters["type"] = str(intent.fields["newType"])
+        range_args = {
+            key: intent.fields[key]
+            for key in ("startBar", "endBar", "lengthBars", "lastBars", "useSelection")
+            if key in intent.fields
+        }
+        if range_args:
+            try:
+                resolved = resolve_range(range_args, project_state, bars_are_length=True)
+            except RangeError as exc:
+                raise CompileError(str(exc)) from exc
+            if "start" in resolved:
+                parameters["start"] = resolved["start"]
+            elif "startSeconds" in resolved:
+                parameters["startSeconds"] = resolved["startSeconds"]
+            if "lengthBars" in resolved:
+                parameters["lengthBars"] = resolved["lengthBars"]
+            elif "lengthSeconds" in resolved:
+                parameters["lengthSeconds"] = resolved["lengthSeconds"]
+        return [{"type": "update_section", "parameters": parameters}]
+    if intent.type == "CreateChordProgression":
+        parameters: dict[str, Any] = {"bars": float(intent.fields["bars"])}
         target = intent.fields.get("target", intent.fields.get("trackId"))
-        track_id = _resolve_track_id(target, context, project_state, required=False)
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=False)
         if track_id:
             parameters["trackId"] = track_id
         elif intent.fields.get("trackName"):
             parameters["trackName"] = str(intent.fields["trackName"])
+        range_args = {
+            key: intent.fields[key]
+            for key in (
+                "startBar",
+                "endBar",
+                "lastBars",
+                "useSelection",
+                "sectionName",
+                "sectionType",
+                "sectionId",
+                "occurrence",
+            )
+            if key in intent.fields
+        }
+        start_seconds = None
+        end_seconds = None
+        if range_args:
+            try:
+                resolved = resolve_range(range_args, project_state)
+            except RangeError as exc:
+                raise CompileError(str(exc)) from exc
+            if "start" in resolved:
+                parameters["start"] = resolved["start"]
+            elif "startSeconds" in resolved:
+                parameters["startSeconds"] = resolved["startSeconds"]
+            if "lengthBars" in resolved:
+                parameters["bars"] = float(resolved["lengthBars"])
+            start_seconds, end_seconds = _span_from_resolved(resolved)
+        _apply_musical(
+            parameters,
+            project_state,
+            intent.fields,
+            start_seconds=start_seconds,
+            end_seconds=end_seconds,
+            always_progression=True,
+        )
         return [{"type": "create_chord_progression", "parameters": parameters}]
     if intent.type == "CreateMidiPart":
         parameters: dict[str, Any] = {"role": intent.fields["role"]}
@@ -254,21 +391,50 @@ def compile_intent(
             parameters["style"] = str(intent.fields["style"])
         if "bars" in intent.fields:
             parameters["bars"] = float(intent.fields["bars"])
-        if intent.fields.get("key"):
-            parameters["key"] = str(intent.fields["key"])
-        if intent.fields.get("mode"):
-            parameters["mode"] = str(intent.fields["mode"])
-        if intent.fields.get("progression"):
-            parameters["progression"] = list(intent.fields["progression"])
         if "density" in intent.fields:
             parameters["density"] = float(intent.fields["density"])
         target = intent.fields.get("target", intent.fields.get("trackId"))
         if target:
-            track_id = _resolve_track_id(target, context, project_state, required=False)
+            track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=False)
             if track_id:
                 parameters["trackId"] = track_id
         elif intent.fields.get("trackName"):
             parameters["trackName"] = str(intent.fields["trackName"])
+        range_args = {
+            key: intent.fields[key]
+            for key in (
+                "startBar",
+                "endBar",
+                "lastBars",
+                "useSelection",
+                "sectionName",
+                "sectionType",
+                "sectionId",
+                "occurrence",
+            )
+            if key in intent.fields
+        }
+        start_seconds = None
+        end_seconds = None
+        if range_args:
+            try:
+                resolved = resolve_range(range_args, project_state)
+            except RangeError as exc:
+                raise CompileError(str(exc)) from exc
+            if "start" in resolved:
+                parameters["start"] = resolved["start"]
+            elif "startSeconds" in resolved:
+                parameters["startSeconds"] = resolved["startSeconds"]
+            if "bars" not in parameters and "lengthBars" in resolved:
+                parameters["bars"] = float(resolved["lengthBars"])
+            start_seconds, end_seconds = _span_from_resolved(resolved)
+        _apply_musical(
+            parameters,
+            project_state,
+            intent.fields,
+            start_seconds=start_seconds,
+            end_seconds=end_seconds,
+        )
         return [{"type": "create_midi_part", "parameters": parameters}]
     if intent.type == "CreateAccompaniment":
         parameters: dict[str, Any] = {"roles": list(intent.fields["roles"])}
@@ -295,7 +461,7 @@ def compile_intent(
         if intent.type == "BalanceTracks" and target in (None, ""):
             track_id = None
         else:
-            track_id = _resolve_track_id(target, context, project_state, required=required)
+            track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=required)
         if track_id:
             parameters["trackId"] = track_id
         elif intent.fields.get("target"):
@@ -310,14 +476,14 @@ def compile_intent(
             parameters["band"] = str(intent.fields["band"])
         other = intent.fields.get("other")
         if other:
-            other_id = _resolve_track_id(other, context, project_state, required=False)
+            other_id = _resolve_track_id(other, context, project_state, pending_names=pending, required=False)
             if other_id:
                 parameters["otherTrackId"] = other_id
             else:
                 parameters["other"] = str(other)
         dest = intent.fields.get("dest")
         if dest:
-            dest_id = _resolve_track_id(dest, context, project_state, required=False)
+            dest_id = _resolve_track_id(dest, context, project_state, pending_names=pending, required=False)
             if dest_id:
                 parameters["destTrackId"] = dest_id
             else:
@@ -326,14 +492,14 @@ def compile_intent(
     if intent.type in INTENT_TO_SOUND:
         parameters: dict[str, Any] = {"intent": INTENT_TO_SOUND[intent.type]}
         target = intent.fields.get("target")
-        track_id = _resolve_track_id(target, context, project_state, required=True)
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
         if track_id:
             parameters["trackId"] = track_id
         elif intent.fields.get("target"):
             parameters["target"] = str(intent.fields["target"])
         source = intent.fields.get("source")
         if source:
-            source_id = _resolve_track_id(source, context, project_state, required=intent.type == "CopyFxChain")
+            source_id = _resolve_track_id(source, context, project_state, pending_names=pending, required=intent.type == "CopyFxChain")
             if source_id:
                 parameters["sourceTrackId"] = source_id
             else:
@@ -346,7 +512,7 @@ def compile_intent(
     if intent.type in INTENT_TO_AUTOMATION:
         parameters: dict[str, Any] = {"intent": INTENT_TO_AUTOMATION[intent.type]}
         target = intent.fields.get("target")
-        track_id = _resolve_track_id(target, context, project_state, required=True)
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
         if track_id:
             parameters["trackId"] = track_id
         elif intent.fields.get("target"):
@@ -360,8 +526,9 @@ def compile_intent(
         return [{"type": "apply_effect_automation", "parameters": parameters}]
     if intent.type == "MakeQuieter":
         target = intent.fields.get("target", intent.fields.get("trackId"))
-        track_id = _resolve_track_id(target, context, project_state, required=True)
-        assert track_id is not None
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
+        if track_id is None:
+            raise CompileError("MakeQuieter needs an existing trackId; it cannot target a track created later in the same plan.")
         factor = float(intent.fields.get("factor", DEFAULT_QUIETER_FACTOR))
         current = _track_volume(project_state, track_id)
         volume = max(0.0, min(4.0, current * factor))
@@ -379,8 +546,10 @@ def compile_plan(
     project_state: dict[str, Any],
 ) -> list[dict[str, Any]]:
     commands: list[dict[str, Any]] = []
+    pending: set[str] = set()
     for intent in plan.intents:
-        commands.extend(compile_intent(intent, context, project_state))
+        commands.extend(compile_intent(intent, context, project_state, pending_names=pending))
+        pending.update(_created_track_names(intent))
     for command in commands:
         command_type = command.get("type")
         if command_type not in ALLOWED_COMMAND_TYPES:

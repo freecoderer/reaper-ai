@@ -48,6 +48,8 @@ const char* command_type_name(CommandType type) {
       return "set_midi_velocity";
     case CommandType::CreateSection:
       return "create_section";
+    case CommandType::UpdateSection:
+      return "update_section";
     case CommandType::DeleteSection:
       return "delete_section";
     case CommandType::ExecuteTransaction:
@@ -172,6 +174,9 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   }
   if (name == "create_section") {
     return CommandType::CreateSection;
+  }
+  if (name == "update_section") {
+    return CommandType::UpdateSection;
   }
   if (name == "delete_section") {
     return CommandType::DeleteSection;

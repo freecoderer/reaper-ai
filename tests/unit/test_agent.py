@@ -40,6 +40,8 @@ def main() -> int:
         "Set tempo to 92.",
         "Set the tempo to 92.",
         "set tempo to 92 bpm",
+        "92 BPM으로 바꿔",
+        "bpm을 92로 바꿔",
     ):
         plan = match_mvp_utterance(utterance)
         check(plan is not None, f"matcher missed tempo utterance: {utterance!r}")
@@ -54,6 +56,57 @@ def main() -> int:
     assert plan is not None
     commands = compile_plan(plan, ConversationContext(), {"tracks": []})
     check(commands == [{"type": "create_track", "parameters": {"name": "Piano"}}], "create_track command", commands)
+
+    plan = match_mvp_utterance("신스 트랙 하나 만들어")
+    check(plan is not None and plan.intents[0].fields["name"] == "Synth", "synth track ko")
+    assert plan is not None
+    check(compile_plan(plan, ConversationContext(), {"tracks": []}) == [{"type": "create_track", "parameters": {"name": "Synth"}}], "synth create_track")
+
+    plan = match_mvp_utterance("create a synth track")
+    check(plan is not None and plan.intents[0].fields["name"] == "Synth", "synth track en")
+
+    plan = match_mvp_utterance("트랙 이름을 Dream Pad로 바꿔")
+    check(plan is not None and plan.intents[0].type == "RenameTrack", "rename ko")
+    assert plan is not None
+    check(plan.intents[0].fields["name"] == "Dream Pad", "rename name", plan.to_dict())
+    commands = compile_plan(plan, context, piano_state)
+    check(commands == [{"type": "rename_track", "parameters": {"trackId": "track_piano", "name": "Dream Pad"}}], "rename command", commands)
+
+    empty_project = {"tempo": 120.0, "timeSignature": {"numerator": 4, "denominator": 4}, "lengthSeconds": 0, "tracks": [], "sections": []}
+    plan = match_mvp_utterance("Verse 8마디 만들어")
+    check(plan is not None and plan.intents[0].type == "CreateSection", "verse section ko")
+    assert plan is not None
+    check(plan.intents[0].fields["sectionType"] == "verse", "verse type", plan.to_dict())
+    check(plan.intents[0].fields["lengthBars"] == 8.0, "verse length", plan.to_dict())
+    commands = compile_plan(plan, ConversationContext(), empty_project)
+    check(commands[0]["type"] == "create_section", "create_section command", commands)
+    check(commands[0]["parameters"]["start"] == {"bar": 1, "beat": 1, "tick": 0}, "verse starts at 1", commands[0])
+    check(commands[0]["parameters"]["lengthBars"] == 8.0, "verse 8 bars", commands[0])
+
+    plan = match_mvp_utterance("코러스 추가해")
+    check(plan is not None and plan.intents[0].fields["sectionType"] == "chorus", "chorus add")
+    assert plan is not None
+    commands = compile_plan(plan, ConversationContext(), empty_project)
+    check(commands[0]["parameters"].get("lengthBars") == 8.0, "chorus default 8 bars", commands[0])
+
+    plan = match_mvp_utterance("create an 8-bar verse")
+    check(plan is not None and plan.intents[0].type == "CreateSection", "verse en")
+
+    sectioned = {
+        "tempo": 120.0,
+        "timeSignature": {"numerator": 4, "denominator": 4},
+        "sections": [
+            {"id": "section_v", "name": "Verse", "type": "verse", "startBar": 1, "lengthBars": 8, "startSeconds": 0, "endSeconds": 16}
+        ],
+        "tracks": [],
+    }
+    plan = match_mvp_utterance("verse를 16마디로 늘려")
+    check(plan is not None and plan.intents[0].type == "UpdateSection", "resize verse")
+    assert plan is not None
+    commands = compile_plan(plan, ConversationContext(), sectioned)
+    check(commands[0]["type"] == "update_section", "update_section command", commands)
+    check(commands[0]["parameters"]["sectionId"] == "section_v", "resize target", commands[0])
+    check(commands[0]["parameters"]["lengthBars"] == 16.0, "resize length", commands[0])
 
     plan = match_mvp_utterance("Create an 8-bar D major chord progression.")
     check(plan is not None, "progression matcher")
@@ -78,6 +131,41 @@ def main() -> int:
     check(commands[0]["type"] == "create_midi_part", "midi part command", commands)
     check(commands[0]["parameters"]["role"] == "melody", "midi part command role", commands[0])
     check("trackId" not in commands[0]["parameters"], "source-free part creates a new track", commands[0])
+
+    for utterance in ("멜로디 만들어줘", "create a melody", "make me a melody"):
+        plan = match_mvp_utterance(utterance)
+        check(plan is not None, f"melody matcher missed {utterance!r}")
+        assert plan is not None
+        check(plan.intents[0].type == "CreateMidiPart", f"midi part for {utterance!r}", plan.to_dict())
+        check(plan.intents[0].fields["role"] == "melody", f"melody role for {utterance!r}", plan.to_dict())
+        check(plan.intents[0].fields["style"] == "dream_pop", f"default style for {utterance!r}", plan.to_dict())
+        check("bars" not in plan.intents[0].fields, f"default bars omitted for {utterance!r}", plan.to_dict())
+
+    plan = match_mvp_utterance("create a melody in bars 1-8")
+    check(plan is not None, "melody bars 1-8")
+    assert plan is not None
+    check(plan.intents[0].fields.get("startBar") == 1, "melody startBar", plan.to_dict())
+    check(plan.intents[0].fields.get("endBar") == 8, "melody endBar", plan.to_dict())
+    commands = compile_plan(plan, ConversationContext(), empty_project)
+    check(commands[0]["parameters"]["start"] == {"bar": 1, "beat": 1, "tick": 0}, "compiled start", commands[0])
+    check(commands[0]["parameters"]["bars"] == 8.0, "compiled bars from 1-8", commands[0])
+
+    plan = match_mvp_utterance("create a verse in bars 1-8")
+    check(plan is not None and plan.intents[0].type == "CreateSection", "verse in bars 1-8")
+    assert plan is not None
+    check(plan.intents[0].fields.get("startBar") == 1, "verse startBar", plan.to_dict())
+    check(plan.intents[0].fields.get("endBar") == 8, "verse endBar", plan.to_dict())
+    commands = compile_plan(plan, ConversationContext(), empty_project)
+    check(commands[0]["parameters"]["start"] == {"bar": 1, "beat": 1, "tick": 0}, "verse compiled start", commands[0])
+    check(commands[0]["parameters"]["lengthBars"] == 8.0, "verse compiled length", commands[0])
+
+    plan = match_mvp_utterance("마지막 4마디에 멜로디 만들어줘")
+    check(plan is not None and plan.intents[0].type == "CreateMidiPart", "last 4 bars melody ko")
+    assert plan is not None
+    check(plan.intents[0].fields.get("lastBars") == 4.0, "lastBars field", plan.to_dict())
+    commands = compile_plan(plan, ConversationContext(), empty_project)
+    check(commands[0]["parameters"]["start"] == {"bar": 1, "beat": 1, "tick": 0}, "empty lastBars starts at 1", commands[0])
+    check(commands[0]["parameters"]["bars"] == 4.0, "lastBars duration", commands[0])
 
     plan = match_mvp_utterance("Make it quieter.")
     check(plan is not None, "quieter matcher")

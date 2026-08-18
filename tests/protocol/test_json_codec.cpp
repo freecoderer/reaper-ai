@@ -363,6 +363,25 @@ int main() {
 
   {
     const auto decoded = parse_request_line(
+        R"({"requestId":"req_updsec","command":{"type":"update_section","parameters":{"sectionId":"section_abc","name":"Dream Verse","lengthBars":16}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::UpdateSection);
+    CHECK(decoded.command.update_section.section_id == "section_abc");
+    CHECK(decoded.command.update_section.name == "Dream Verse");
+    CHECK(decoded.command.update_section.time.length_bars.has_value());
+    CHECK(*decoded.command.update_section.time.length_bars == 16.0);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_updsec_empty","command":{"type":"update_section","parameters":{"sectionId":"section_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
         R"({"requestId":"req_tx","command":{"type":"execute_transaction","parameters":{"instruction":"Create a chorus","commands":[{"type":"create_track","parameters":{"name":"Piano"}},{"type":"create_midi_item","parameters":{"trackId":"$0.trackId","start":{"bar":1},"lengthBars":8}}]}}})");
     CHECK(decoded.ok);
     CHECK(decoded.command.type == rpos::CommandType::ExecuteTransaction);

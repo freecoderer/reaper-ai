@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.17.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile), CB-00 (capability parity MCP surface), and CB-01 (source-free generative MIDI) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 19 yet.** Inserted before Phase 19: capability-closure **CB-00–CB-04**. The current milestone is **CB-02 — Project Authoring Basics**. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
+**Current implementation (version 0.18.0 C++ / MCP 0.23.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile), CB-00–CB-04, Phase 19 (Personal AI Advisor), Phase 20 (Advice → Apply → Verify → Undo), and Phase 21 (Snapshot History / Version Comparison) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 22 yet.** This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
 
 ## 0. Project Definition
 
@@ -217,7 +217,7 @@ Support:
 - redo
 - history
 - variations
-- snapshots / versions later (Phase 21)
+- snapshots / versions (Phase 21 complete; mix-level restore, not Git)
 
 ## 1.7 Personal-use-first
 
@@ -2403,7 +2403,7 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 
 # 29. Development Phases
 
-**Status as of version 0.17.0 (PERSONAL-USE-FIRST):**
+**Status as of version 0.18.0 C++ / MCP 0.23.0 (PERSONAL-USE-FIRST):**
 
 | Phase | Name | Status |
 | --- | --- | --- |
@@ -2413,12 +2413,12 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | 18 | Thin MCP Adapter + Linux Hermes remote | **complete** (0.16.0) |
 | CB-00 | Capability Parity & Production Surface Audit | **complete** (0.16.0) — `docs/capability-matrix.md` |
 | CB-01 | Generative MIDI Composition | **complete** (0.17.0) |
-| CB-02 | Project Authoring Basics | **current** |
-| CB-03 | Target & Musical Context Resolver | future |
-| CB-04 | Production Macro Layer | future |
-| 19 | Personal AI Advisor | future — **do not start until CB-00–CB-04** |
-| 20 | Advice → Apply → Verify → Undo | future |
-| 21 | Snapshot History / Version Comparison | future |
+| CB-02 | Project Authoring Basics | **complete** (0.18.0) |
+| CB-03 | Target & Musical Context Resolver | **complete** (MCP 0.19.0; C++ 0.18.0) |
+| CB-04 | Production Macro Layer | **complete** (MCP 0.20.0; C++ 0.18.0) |
+| 19 | Personal AI Advisor | **complete** (MCP 0.21.0; C++ 0.18.0) |
+| 20 | Advice → Apply → Verify → Undo | **complete** (MCP 0.22.0; C++ 0.18.0) |
+| 21 | Snapshot History / Version Comparison | **complete** (MCP 0.23.0; C++ 0.18.0) |
 | 22 | Render + Mix Analysis | future (was old Phase 17) |
 | 23 | Mastering MVP | future (was old Phase 18) |
 | 24 | DSP Graph IR + Validation | future (was old Phase 20) |
@@ -3107,72 +3107,66 @@ Uses existing Phase 4 MIDI Command IR after Production IR validation.
 
 ## CB-02 — Project Authoring Basics
 
-**Status:** current.
+**Status:** complete (0.18.0).
 
-Reuse CB-00 tools so an empty project can start from natural language: tempo, create/rename tracks, create/update sections, range expressions (`bars 1–8`, `Verse`, `current selection`).
+Reuse CB-00 tools so an empty project can start from natural language: tempo, create/rename tracks, create/update sections, range expressions (`bars 1–8`, `Verse`, `current selection`, `last 4 bars`).
+
+`update_section` renames and/or resizes an existing section (region + ext state) as one undo block. Omitted `startBar` on `create_section` appends after the last section. Range fields are resolved in the MCP/agent layer into existing TimeSpec / `bars` Command IR.
 
 ---
 
 ## CB-03 — Target & Musical Context Resolver
 
-**Status:** future.
+**Status:** complete (MCP 0.19.0; C++ remains 0.18.0).
 
-Resolve “두 번째 asdf”, “chorus guitar”, “last synth” to stable IDs + confidence. Ask when ambiguous. Musical context priority: explicit user constraints → project harmony → nearby MIDI → audio harmony → generated chords → deterministic default. Label FACT vs default.
+`resolve_target` / compiler TargetResolver map “두 번째 asdf”, “chorus guitar”, and “last synth” to stable `trackId`s with confidence. Ties ask for occurrence (1-based mixer order among name matches) or `trackId`; they are not picked silently. `synth` is not rewritten to `keys`. `resolve_musical_context` fills omitted key/mode/progression: explicit user constraints → project MIDI harmony (FACT at confidence ≥ 0.99) → nearby MIDI → audio harmony → deterministic C major I–V–vi–IV DEFAULT.
 
 ---
 
 ## CB-04 — Production Macro Layer
 
-**Status:** future.
+**Status:** complete (MCP 0.20.0; C++ remains 0.18.0).
 
-Hermes must not chain dozens of raw tools for “8-bar dream pop verse”. Emit a structured `ProductionPlan` of existing high-level operations (settings, section, parts, mix). Each stage remains verifiable. Not one opaque mega-command.
+Hermes must not chain dozens of raw tools for “8-bar dream pop verse”. `apply_production_plan` expands a named macro (`dream_pop_verse`, `dream_pop_chorus`) or an `intents` array into a structured `ProductionPlan` of existing high-level ops (settings, section, parts, mix/sound). Each stage is listed in the result. This is not a new C++ Command IR type and not one opaque mega-command.
+
+English matcher requires **dream pop** so “create an 8-bar verse” stays `CreateSection`. Korean requires **드림팝** (`8마디 드림팝 버스 만들어줘`). Mix/sound in the same plan may target a track created earlier (`Dream Pad`) via pending names; C++ `apply_sound` / `apply_mix` resolve that name at execute time. One user write is one `execute_transaction` undo (cap 32). `execute_transaction` is not an MCP tool. Macros do not use `MakeQuieter`.
+
+Acceptance:
+
+```text
+get_project_snapshot
+→ apply_production_plan macro=dream_pop_verse (or the matching NL phrase)
+→ Verse region, Dream Pad + AI Melody with MIDI, pad wash FX, stages listed
+→ one undo restores the pre-apply snapshot
+→ “create an 8-bar verse” still creates only a section
+```
 
 ---
 
 ## Phase 19 — Personal AI Advisor
 
-Use Codex / Hermes / other capable MCP clients as the initial reasoning layer.
+**Status:** complete (MCP 0.21.0; C++ remains 0.18.0).
 
-This is ADVISE. Support read-only workflows such as:
+Use Codex / Hermes as the conversation layer. This repository supplies a deterministic read-only `advise_project` tool: snapshot / selected analysis in, structured FACT / INFERENCE / SUGGESTION out. The in-repo `agent/` loop remains a Production IR compiler; advisor phrases short-circuit to advice and emit no Command IR. Not a proprietary multi-model agent runtime. Apply is Phase 20 `apply_advice`.
 
-```text
-"Analyze this project."
-"What key is this?"
-"What chords are being played?"
-"Why does the chorus feel weak?"
-"What are the three biggest production problems?"
-"Review this from a producer perspective."
-"Review this from a mix engineer perspective."
-```
-
-Former Phase 19 conversational examples that are diagnosis, not mutation, live here. Examples that mutate wait for Phase 20. Version comparison ("that mix was better before") waits for Phase 21. Custom DSP examples wait for Phases 25–26.
-
-Advisor mode must not mutate REAPER unless the user explicitly requests an action.
-
-Advice should distinguish:
-
-```text
-FACT
-INFERENCE
-SUGGESTION
-```
-
-and preserve confidence where appropriate. Uncertain analysis must not be presented as fact.
-
-The in-repo `agent/` loop remains a Production IR compiler. Do not replace it with a proprietary multi-model agent runtime in this phase.
+Suggestions always have `apply: false`. Uncertain analysis is not labeled FACT. Version comparison uses named sidecar captures (Phase 21); do not invent a previous mix.
 
 Acceptance:
 
 ```text
-Advisor reads snapshot / selected context / analysis
-→ returns structured advice with FACT / INFERENCE / SUGGESTION
-→ REAPER project is unchanged
-→ asking "what key is this?" does not insert MIDI or FX
+advise_project question="what key is this?"
+→ FACT or INFERENCE for key (DEFAULT is not FACT)
+→ REAPER project unchanged (undo fingerprint / tracks identical)
+→ no MIDI or FX inserted
 ```
 
 ---
 
 ## Phase 20 — Advice → Apply → Verify → Undo
+
+**Status:** complete (MCP 0.22.0; C++ remains 0.18.0).
+
+Advice and Apply remain separate operations. `advise_project` is still read-only; applyable suggestions carry a ProductionPlan with `apply: false`. Explicit Apply is MCP `apply_advice` (or the local loop phrase “apply that” / “그 제안 적용해”). Path: Production IR → Command IR → `execute_transaction` when more than one command → new snapshot → digest diff. Not a new C++ Command IR type and not named version history.
 
 Support:
 
@@ -3215,9 +3209,17 @@ Advice proposes a production plan
 → one undo restores the pre-apply snapshot
 ```
 
+Phrase-local FX (“only the last word”) and “make the drums more syncopated from the guitar groove” remain analysis/accompaniment gaps, not this milestone.
+
 ---
 
 ## Phase 21 — Snapshot History / Version Comparison
+
+**Status:** complete (MCP 0.23.0; C++ remains 0.18.0).
+
+Named logical versions live in a sidecar JSON store (`REAPER_AI_VERSIONS_PATH` or `%APPDATA%/REAPER/reaper-ai/versions.json`). This is not Phase 5 `get_history` / undo, and it is not Git. A version is a compact snapshot digest (tempo, track volume/pan, section ids) plus notes.
+
+MCP: `capture_project_version`, `list_project_versions`, `diff_project_versions`, `restore_project_version`. Restore writes tempo/volume/pan through existing Command IR (one undo). Missing tracks, MIDI, and FX are not reconstructed.
 
 Support persistent project snapshots / logical versions.
 
@@ -3819,19 +3821,19 @@ Capability parity / MCP surface    ← CB-00 complete
 ↓
 Generative MIDI composition        ← CB-01 complete
 ↓
-Project authoring basics           ← CB-02 current
+Project authoring basics           ← CB-02 complete
 ↓
-Target + musical context resolver  ← CB-03
+Target + musical context resolver  ← CB-03 complete
 ↓
-Production macro layer             ← CB-04
+Production macro layer             ← CB-04 complete
 ↓
 ADVISE
-Personal AI Advisor                ← Phase 19 (not started)
+Personal AI Advisor                ← Phase 19 complete
 ↓
 ACT + VERIFY
-Advice → Apply → Verify → Undo     ← Phase 20
+Advice → Apply → Verify → Undo     ← Phase 20 complete
 ↓
-Snapshot History / Version Compare ← Phase 21
+Snapshot History / Version Compare ← Phase 21 complete
 ↓
 PRODUCE
 Render / Mix Analysis              ← Phase 22
@@ -3850,7 +3852,7 @@ Natural Language workflows         ← Phase 27
 Reliability / Production OS 1.0    ← Phase 28
 ```
 
-The architectural checkpoint is complete. Phase 17–18 are complete. Finish CB-00–CB-04 before Phase 19. Do not jump to mastering or generated DSP before advisor apply/verify exists.
+The architectural checkpoint is complete. Phase 17–21 and CB-00–CB-04 are complete. Do not start Phase 22 unless asked. Do not jump to mastering or generated DSP before render/mix analysis exists.
 
 ---
 
@@ -3883,7 +3885,7 @@ When working on this repository:
 23. Do not modify or rewrite completed Phase 0–16. Do not refactor working systems solely because external projects use another architecture. Bug fixes, missing MCP exposure, and narrowly scoped capability extensions are allowed.
 24. Freeze Phase 0–16 at the architectural checkpoint before starting Phase 17.
 25. If a backend capability is missing, report the gap. Do not use REAPER computer-use, piano-roll clicking, or mouse/keyboard automation as a fallback. Do not silently substitute another musical role.
-26. Do not start Phase 19 until CB-00–CB-04 are done. Consult `docs/capability-matrix.md` instead of trusting PLAN/README claims about what Hermes can call.
+26. Phase 19 advisor is read-only (`advise_project`). Phase 20 Apply is `apply_advice` only after an explicit user ask. Consult `docs/capability-matrix.md` instead of trusting PLAN/README claims about what Hermes can call.
 27. `create_accompaniment` is source-conditioned drums/bass. Source-free composition is CB-01 `create_midi_part`.
 28. One user-facing write should be one logical undo block. Verify with a new snapshot. Never claim success without inspection.
 
@@ -3891,15 +3893,15 @@ When working on this repository:
 
 # 41. Current Session Goal
 
-**Version:** 0.17.0  
-**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00, CB-01  
-**Current milestone:** CB-02 — Project Authoring Basics  
-**Do not start:** Phase 19  
+**Version:** 0.18.0 C++ / MCP 0.23.0  
+**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21  
+**Current milestone:** Phase 22 — Render + Mix Analysis (not started)  
+**Do not start:** Phase 22  
 **Project mode:** PERSONAL-USE-FIRST
 
-Do not attempt the full roadmap. Do not implement advisor productization, snapshot history, render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
+Do not attempt the full roadmap. Do not implement render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
 
-Phase 17 composes `get_project_state` into ProjectSnapshot + compact ProjectContext. Phase 18 is `agent/mcp/` plus an isolated Hermes `reaper` profile and Linux deploy. CB-00 added semantic MCP wrappers. CB-01 added source-free `create_midi_part` (dream_pop policy). Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
+Phase 21 added named logical versions (`capture_project_version` / `diff_project_versions` / `restore_project_version`). Not Git and not undo history. Restore is mix-level (tempo/volume/pan). Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
 Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 

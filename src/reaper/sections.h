@@ -29,6 +29,12 @@ std::vector<SectionInfo> list_sections();
 std::optional<SectionInfo> find_section(const std::string& section_id);
 std::optional<SectionInfo> create_section(
     const std::string& name, const std::string& section_type, double start_seconds, double end_seconds);
+std::optional<SectionInfo> update_section(
+    const std::string& section_id,
+    const std::string& name,
+    const std::string& section_type,
+    std::optional<double> start_seconds,
+    std::optional<double> end_seconds);
 bool delete_section(const std::string& section_id);
 
 }  // namespace rpos

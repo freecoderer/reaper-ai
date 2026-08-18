@@ -3,8 +3,10 @@
 Personal-use path:
 
 ```text
-Windows: edit in Cursor → git push
-Linux:   ./scripts/linux/deploy.sh
+Windows: edit in Cursor
+         → .\scripts\windows\deploy.ps1 -QuitReaper   (C++ DLL into REAPER)
+         → git push
+Linux:   ./scripts/linux/deploy.sh                    (Hermes MCP / SOUL only)
 Windows: Hermes Desktop → Linux hermes serve or dashboard (Tailscale) → reaper profile
          → MCP → Tailscale → Windows 127.0.0.1:19847 → C++ extension → REAPER
 ```
@@ -111,6 +113,8 @@ Deploy:
 9. Runs `healthcheck.sh`
 10. Succeeds even if Windows REAPER is offline (prints `WINDOWS REAPER ENDPOINT: OFFLINE`)
 
+This does **not** copy `reaper_production_os.dll`. On the music PC run `.\scripts\windows\deploy.ps1 -QuitReaper` (see below).
+
 Preserve user-owned `reaper` profile `.env`. Add `# reaper-ai-user-soul` at the top of `SOUL.md` to stop managed SOUL updates.
 
 ## Healthcheck
@@ -120,6 +124,24 @@ Preserve user-owned `reaper` profile `.env`. Add `# reaper-ai-user-soul` at the 
 ```
 
 Exit codes: `0` all green including Windows REAPER, `2` Linux OK but Windows offline, `1` local failure.
+
+## Windows plugin deploy (endpoint)
+
+Linux `deploy.sh` does **not** rebuild the Windows REAPER plugin. The music PC installs the DLL itself:
+
+```powershell
+cd D:\reaper-ai
+.\scripts\windows\deploy.ps1 -QuitReaper
+```
+
+That quits REAPER (required: the DLL is locked while loaded), configures/builds with NMake, copies `reaper_production_os.dll` to UserPlugins, restarts REAPER if it was running, and pings `127.0.0.1:19847` for the version in `src/utility/version.h`.
+
+- Default does **not** `git pull` (this PC is usually the editor). Consume-only box: add `-Pull`.
+- Does not touch Tailscale, Hermes, or Telegram.
+- Does not expose rebuild through Command IR / MCP.
+- Optional: `ssh <windows-tailscale-name> powershell -File D:\reaper-ai\scripts\windows\deploy.ps1 -QuitReaper`
+
+Save the REAPER project before `-QuitReaper`.
 
 ## Windows Tailscale bridge
 
@@ -164,9 +186,9 @@ Read-only questions must use snapshot/context tools only. If REAPER is unreachab
 
 ## MCP tools (small surface)
 
-Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`
+Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`, `list_project_versions`, `diff_project_versions`
 
-Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `undo`, `redo`
+Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
 
 `create_accompaniment` is source-conditioned drums/bass from an analyzable item. It is not general MIDI composition. Source-free melody/bass/pad uses `create_midi_part`. Missing writes (time signature, mute/solo) must be reported as capability gaps. Do not use REAPER GUI/computer-use as a fallback.
 
@@ -203,6 +225,11 @@ Then from Hermes Desktop on the `reaper` profile:
 4. `undo` restores the previous BPM.
 5. One safe track-level write (`create_track` / `update_track`).
 6. One existing mix / sound / automation write still works.
-7. Missing capabilities (time signature write, empty-track melody) are reported as gaps — no GUI fallback.
+7. Missing capabilities (time signature write, mute/solo write) are reported as gaps — no GUI fallback.
+8. `"멜로디 만들어줘"` → `create_midi_part` role=melody → snapshot has an AI Melody (or named) MIDI track with notes.
+9. `"8마디 드림팝 버스 만들어줘"` / `"create an 8-bar dream pop verse"` → `apply_production_plan` → Verse + Dream Pad + AI Melody; one undo restores. Do not chain raw create/apply tools for that request.
+10. `"키가 뭐야"` / `"analyze this project"` → `advise_project` → FACT/INFERENCE/SUGGESTION; snapshot undo/tracks unchanged.
+11. After advice, `"그 제안 적용해"` / `"apply that"` → `apply_advice` → snapshot differs in the intended way; verification reports before/after; one undo restores. Do not chain raw write tools for that request.
+12. `"이 버전 저장"` / `"save this as A"` → `capture_project_version`; after a mix change, `"Give me three versions"` lists stored names; `"I like A. Use that."` → `restore_project_version` returns tempo/volume/pan. Not Git; missing tracks are not recreated.
 
 Phase 0–16 tests remain the Windows/Linux REAPER e2e suite (`tests/e2e/*.py`, including `test_snapshot.py` and `test_mcp.py`).
