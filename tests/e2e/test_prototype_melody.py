@@ -102,6 +102,19 @@ def main() -> int:
             mutation = (created.get("debug") or {}).get("mutation")
             if mutation != "reascript":
                 fail("first-sound mutation should be ReaScript", created.get("debug"))
+            cert = created.get("certification") or {}
+            for flag in (
+                "midiCreated",
+                "instrumentAssigned",
+                "projectStateValid",
+                "cppVerificationPassed",
+                "playbackStarted",
+            ):
+                if cert.get(flag) is not True:
+                    fail(f"certification.{flag} should be true", cert)
+            skip_audible = str(os.environ.get("REAPER_AI_SKIP_AUDIBLE") or "").strip().lower() in {"1", "true", "yes"}
+            if not skip_audible and os.name == "nt" and cert.get("audibleOutputConfirmed") is not True:
+                fail("audibleOutputConfirmed should be true on Windows first-sound", cert)
 
             before_simple = notes_from_session(created)
             simplified = run_prototype(SIMPLIFY, request_fn, progress=lambda _: None, play=False)

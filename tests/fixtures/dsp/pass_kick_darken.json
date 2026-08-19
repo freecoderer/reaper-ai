@@ -1,0 +1,34 @@
+{
+  "type": "effect_graph",
+  "id": "graph_kick_darken",
+  "name": "Kick Darken",
+  "version": 1,
+  "wetDry": 1.0,
+  "nodes": [
+    {
+      "id": "env_1",
+      "type": "envelope_follower",
+      "parameters": { "attackMs": 8, "releaseMs": 180 }
+    },
+    {
+      "id": "filter_1",
+      "type": "lowpass",
+      "parameters": { "cutoffHz": 12000 }
+    }
+  ],
+  "connections": [
+    ["input", "filter_1"],
+    ["filter_1", "output"],
+    { "from": "side_kick", "to": "env_1", "kind": "sidechain" }
+  ],
+  "modulations": [
+    { "source": "env_1", "target": "filter_1.cutoffHz", "depth": -0.75 }
+  ],
+  "macros": [
+    { "name": "Darkness", "mapping": ["filter_1.cutoffHz"] },
+    { "name": "Mix", "mapping": ["wetDry"] }
+  ],
+  "sidechains": [
+    { "id": "side_kick", "role": "kick_transient" }
+  ]
+}

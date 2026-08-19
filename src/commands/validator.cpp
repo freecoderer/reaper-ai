@@ -7,11 +7,13 @@
 #include "production/arrangement.h"
 #include "production/midi_part.h"
 #include "production/mixing.h"
+#include "production/mastering.h"
 #include "production/sound_design.h"
 #include "production/automation.h"
 #include "protocol/json_codec.h"
 #include "timeline/convert.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -235,6 +237,69 @@ const char* validate_time_spec(const TimeSpec& spec, bool require_start, bool re
   return nullptr;
 }
 
+const char* validate_mix_target(const MixTargetParams& params, const char* prefix) {
+  MixTargetParams target = params;
+  if (target.scope.empty()) {
+    if (!target.section_id.empty() || !target.section_type.empty()) {
+      target.scope = "section";
+    } else if (target.end_seconds.has_value() || has_musical_start(target.time) || has_seconds_start(target.time) ||
+               length_field_count(target.time) > 0) {
+      target.scope = "range";
+    } else {
+      target.scope = "entire";
+    }
+  }
+  if (target.scope != "entire" && target.scope != "range" && target.scope != "section" &&
+      target.scope != "selection") {
+    return "mix scope must be entire, range, section, or selection.";
+  }
+  if (target.occurrence.has_value() &&
+      (*target.occurrence != -1 && (*target.occurrence < 1 || *target.occurrence > 32))) {
+    return "mix occurrence must be -1 (last) or 1-32.";
+  }
+  if (target.scope == "section") {
+    if (target.section_id.empty() && target.section_type.empty()) {
+      return "section mix target requires sectionId or sectionType.";
+    }
+    if (!target.section_id.empty() && !valid_section_id(target.section_id)) {
+      return "mix sectionId must be a section_... identifier.";
+    }
+    if (!target.section_type.empty() && !normalize_section_type(target.section_type)) {
+      return "mix sectionType must be intro, verse, pre_chorus, chorus, bridge, outro, or custom.";
+    }
+    return nullptr;
+  }
+  if (target.scope == "range") {
+    const bool has_end = target.end_seconds.has_value();
+    const bool has_length = length_field_count(target.time) > 0;
+    if (has_end && has_length) {
+      return "range mix target cannot combine endSeconds with a length field.";
+    }
+    if (has_end) {
+      if (!has_musical_start(target.time) && !has_seconds_start(target.time)) {
+        return "range mix target with endSeconds requires start or startSeconds.";
+      }
+      if (const char* error = validate_time_spec(target.time, true, false)) {
+        return error;
+      }
+      if (!valid_time(target.end_seconds)) {
+        return "endSeconds must be between 0.0 and 86400.0.";
+      }
+      if (target.time.start_seconds.has_value() &&
+          *target.end_seconds - *target.time.start_seconds < kMinLengthSeconds) {
+        return "endSeconds must be greater than startSeconds.";
+      }
+      return nullptr;
+    }
+    if (const char* error = validate_time_spec(target.time, true, true)) {
+      return error;
+    }
+    return nullptr;
+  }
+  (void)prefix;
+  return nullptr;
+}
+
 }  // namespace
 
 DecodeResult validate_command(const Command& command) {
@@ -247,10 +312,17 @@ DecodeResult validate_command(const Command& command) {
     case CommandType::GetProjectState:
     case CommandType::Undo:
     case CommandType::Redo:
-    case CommandType::Play:
     case CommandType::Stop:
     case CommandType::GetHistory:
     case CommandType::GetSelectedContext:
+      return DecodeResult{true, command, {}};
+    case CommandType::Play:
+      if (command.play.start_seconds.has_value()) {
+        const double start = *command.play.start_seconds;
+        if (!std::isfinite(start) || start < 0.0 || start > 86400.0) {
+          return fail(command, "play.startSeconds must be a finite number in 0–86400.");
+        }
+      }
       return DecodeResult{true, command, {}};
     case CommandType::CreateTrack:
       if (!valid_track_name(command.create_track.name)) {
@@ -976,6 +1048,116 @@ DecodeResult validate_command(const Command& command) {
       }
       if (params.job_text.empty() || params.job_text.size() > kMaxJobTextBytes || contains_nul(params.job_text)) {
         return fail(command, "run_reascript.jobText must be 1-100000 characters without NUL.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::AnalyzeMix: {
+      if (const char* error = validate_mix_target(command.analyze_mix.target, "analyze_mix")) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::CompareMix: {
+      if (!command.compare_mix.has_a || !command.compare_mix.has_b) {
+        return fail(command, "compare_mix requires a and b targets.");
+      }
+      if (const char* error = validate_mix_target(command.compare_mix.a, "compare_mix.a")) {
+        return fail(command, error);
+      }
+      if (const char* error = validate_mix_target(command.compare_mix.b, "compare_mix.b")) {
+        return fail(command, error);
+      }
+      if (!command.compare_mix.intent.empty() && command.compare_mix.intent != "bigger") {
+        return fail(command, "compare_mix.intent must be bigger or omitted.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::ApplyMaster: {
+      const ApplyMasterParams& params = command.apply_master;
+      if (!master_intent_from_name(params.intent)) {
+        return fail(command, "apply_master.intent must be streaming, dynamic, loud, or omitted.");
+      }
+      if (const char* error = validate_mix_target(params.target, "apply_master")) {
+        return fail(command, error);
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::ValidateDspGraph: {
+      if (!command.validate_dsp_graph.graph.is_object() || command.validate_dsp_graph.graph.empty()) {
+        return fail(command, "validate_dsp_graph requires a graph object.");
+      }
+      const std::string dumped = command.validate_dsp_graph.graph.dump();
+      if (dumped.size() > 65536) {
+        return fail(command, "validate_dsp_graph.graph exceeds 64KiB.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::InsertGeneratedFx: {
+      const InsertGeneratedFxParams& params = command.insert_generated_fx;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "insert_generated_fx.trackId must be a track_... identifier.");
+      }
+      const bool has_graph = params.graph.is_object() && !params.graph.empty();
+      if (!has_graph && params.intent.empty()) {
+        return fail(command, "insert_generated_fx requires graph or intent.");
+      }
+      if (!params.intent.empty() && (params.intent.size() > 64 || contains_nul(params.intent))) {
+        return fail(command, "insert_generated_fx.intent must be 1-64 characters without NUL.");
+      }
+      if (has_graph) {
+        const std::string dumped = params.graph.dump();
+        if (dumped.size() > 65536) {
+          return fail(command, "insert_generated_fx.graph exceeds 64KiB.");
+        }
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "insert_generated_fx.index must be between 0 and 512.");
+      }
+      if (!params.source_track_id.empty() && !valid_track_id(params.source_track_id)) {
+        return fail(command, "insert_generated_fx.sourceTrackId must be a track_... identifier.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::SetEffectMacro: {
+      const SetEffectMacroParams& params = command.set_effect_macro;
+      if (!valid_track_id(params.track_id)) {
+        return fail(command, "set_effect_macro.trackId must be a track_... identifier.");
+      }
+      if (params.macro.empty() || params.macro.size() > 32 || contains_nul(params.macro)) {
+        return fail(command, "set_effect_macro.macro must be 1-32 characters without NUL.");
+      }
+      if (!params.fx_id.empty() && !valid_fx_id(params.fx_id)) {
+        return fail(command, "set_effect_macro.fxId must be an fx_... identifier.");
+      }
+      if (params.index.has_value() && (*params.index < 0 || *params.index > 512)) {
+        return fail(command, "set_effect_macro.index must be between 0 and 512.");
+      }
+      int setters = 0;
+      if (params.value.has_value()) {
+        ++setters;
+      }
+      if (params.delta.has_value()) {
+        ++setters;
+      }
+      if (params.amount.has_value()) {
+        ++setters;
+      }
+      if (setters > 1) {
+        return fail(command, "set_effect_macro accepts only one of value, delta, or amount.");
+      }
+      auto finite_unit = [](std::optional<double> v) {
+        return v.has_value() && std::isfinite(*v) && *v >= -1.0 && *v <= 1.0;
+      };
+      if (params.value.has_value() &&
+          (!std::isfinite(*params.value) || *params.value < -1.0e9 || *params.value > 1.0e9)) {
+        return fail(command, "set_effect_macro.value must be a finite number.");
+      }
+      if (params.delta.has_value() && !finite_unit(params.delta)) {
+        return fail(command, "set_effect_macro.delta must be between -1 and 1.");
+      }
+      if (params.amount.has_value() &&
+          (!std::isfinite(*params.amount) || *params.amount < 0.01 || *params.amount > 1.0)) {
+        return fail(command, "set_effect_macro.amount must be between 0.01 and 1.0.");
       }
       return DecodeResult{true, command, {}};
     }

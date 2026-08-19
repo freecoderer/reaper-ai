@@ -18,10 +18,19 @@ from reaper_cmd import ReaperClient  # noqa: E402
 
 DEFAULT_PORT = 19847
 DEFAULT_TIMEOUT = 25.0
+MIX_TIMEOUT = 130.0
+COMPARE_MIX_TIMEOUT = 190.0
+APPLY_MASTER_TIMEOUT = 190.0
 
 
 class ReaperConfigError(RuntimeError):
     pass
+
+
+class ReaperDisconnected(RuntimeError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.code = "REAPER_DISCONNECTED"
 
 
 def _parse_env_file(path: Path) -> None:
@@ -83,5 +92,10 @@ def connect(timeout: float = DEFAULT_TIMEOUT) -> ReaperClient:
 
 
 def request(command_type: str, parameters: dict[str, Any] | None = None, timeout: float = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    with connect(timeout=timeout) as client:
-        return client.request(command_type, parameters)
+    try:
+        with connect(timeout=timeout) as client:
+            return client.request(command_type, parameters)
+    except ReaperConfigError:
+        raise
+    except (OSError, ConnectionError, TimeoutError) as exc:
+        raise ReaperDisconnected(f"REAPER unreachable: {exc}") from exc

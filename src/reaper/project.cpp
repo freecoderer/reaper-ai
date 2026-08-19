@@ -40,6 +40,10 @@ void fill_track_info(TrackInfo& info, MediaTrack* track, int index) {
     info.mute = GetMediaTrackInfo_Value(track, "B_MUTE") > 0.5;
     info.solo = GetMediaTrackInfo_Value(track, "I_SOLO") > 0.5;
   }
+  if (Track_GetPeakInfo) {
+    info.peak_l = Track_GetPeakInfo(track, 0);
+    info.peak_r = Track_GetPeakInfo(track, 1);
+  }
 }
 
 }  // namespace
@@ -211,6 +215,24 @@ std::optional<TrackInfo> set_track_pan(const std::string& track_id, double pan) 
   return inspect_track_at(index);
 }
 
+std::optional<double> set_master_volume(double volume) {
+  if (!GetMasterTrack || !SetMediaTrackInfo_Value) {
+    return std::nullopt;
+  }
+  MediaTrack* track = GetMasterTrack(nullptr);
+  if (!track) {
+    return std::nullopt;
+  }
+  {
+    UndoBlock undo("AI: Set master volume", UNDO_STATE_TRACKCFG);
+    if (!SetMediaTrackInfo_Value(track, "D_VOL", volume)) {
+      return std::nullopt;
+    }
+    refresh_reaper_ui();
+  }
+  return inspect_master().volume;
+}
+
 TransportInfo inspect_transport() {
   TransportInfo info;
   if (!GetPlayState) {
@@ -223,7 +245,30 @@ TransportInfo inspect_transport() {
   return info;
 }
 
-void transport_play() {
+MasterInfo inspect_master() {
+  MasterInfo info;
+  if (!GetMasterTrack) {
+    return info;
+  }
+  MediaTrack* track = GetMasterTrack(nullptr);
+  if (!track) {
+    return info;
+  }
+  if (GetMediaTrackInfo_Value) {
+    info.volume = GetMediaTrackInfo_Value(track, "D_VOL");
+    info.mute = GetMediaTrackInfo_Value(track, "B_MUTE") > 0.5;
+  }
+  if (Track_GetPeakInfo) {
+    info.peak_l = Track_GetPeakInfo(track, 0);
+    info.peak_r = Track_GetPeakInfo(track, 1);
+  }
+  return info;
+}
+
+void transport_play(std::optional<double> start_seconds) {
+  if (start_seconds.has_value() && SetEditCurPos) {
+    SetEditCurPos(*start_seconds, true, false);
+  }
   if (OnPlayButton) {
     OnPlayButton();
   }

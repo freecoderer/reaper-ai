@@ -1,6 +1,6 @@
 # First-sound dogfooding (architecture checkpoint)
 
-Temporary checkpoint. Not a numbered PLAN.md phase. Do not start Phase 22 until this procedure produces **audible MIDI in REAPER**.
+Temporary checkpoint. Not a numbered PLAN.md phase. First-sound is dogfooded. Phase 22 (render + mix analysis) and Phase 23 (mastering MVP) are separate.
 
 Canonical path: **Hermes `reaper` profile → Windows REAPER**. Same backend as `python -m prototype`.
 
@@ -20,7 +20,7 @@ On the Linux Hermes host (after git pull of this tree):
 ./scripts/linux/deploy.sh
 ```
 
-That refreshes the isolated `reaper` profile SOUL and MCP 0.24.0 (`melody_create` / `melody_simplify` / `melody_replace_range`). Do not patch `~/.hermes`.
+That refreshes the isolated `reaper` profile SOUL and MCP (`melody_create` / `analyze_mix` / `compare_mix` / `apply_master` / `validate_dsp_graph` / `insert_generated_fx` / `set_effect_macro` / `insert_reactive_fx` / `plan_production_workflow` / `apply_production_workflow` / `check_reaper` / `get_last_observation`). Do not patch `~/.hermes`.
 
 Confirm:
 
@@ -71,12 +71,27 @@ Hermes calls `melody_replace_range`. Bars 1–2 stay. Bars 3–8 change. Timing 
 
 ## Verification
 
-Do not trust “Done.” The tool result includes `debug` / `debugText`. Success requires C++ inspect:
+Do not trust “Done.” The tool result includes `certification`, `debug`, and `debugText`.
 
-- track exists
+The checkpoint is complete only when all of these are true:
+
+```text
+midiCreated = true
+instrumentAssigned = true
+projectStateValid = true
+cppVerificationPassed = true
+playbackStarted = true
+audibleOutputConfirmed = true
+```
+
+`audibleOutputConfirmed` is true only when C++ `Track_GetPeakInfo` sees a non-zero peak on the melody track or master while transport is playing. MIDI on the timeline without meter movement is structural success only (`STRUCTURALLY_VERIFIED`), not first sound.
+
+Also required:
+
+- track **Prototype Melody** exists
 - MIDI item exists
 - notes exist
-- for C, `bars1to2Unchanged = true` and `bars3to8Changed = true`
+- for Prompt C, `bars1to2Unchanged = true` and `bars3to8Changed = true`
 
 If verification fails, the tool errors with the actual failure.
 
@@ -87,7 +102,8 @@ If verification fails, the tool errors with the actual failure.
 | Hermes cannot see `melody_create` | Linux `deploy.sh` not run; MCP still 0.23.0 |
 | `Unknown command type: run_reascript` | Windows DLL not rebuilt; mutation may fall back to C++ MIDI |
 | `ReaScript not installed` | `write_midi.lua` missing under `%APPDATA%\REAPER\Scripts\reaper_ai\` |
-| Track exists, no sound | Track/master muted, no FX, or ReaSynth failed — debug `instrumentBackend` |
+| Track exists, no sound | Track/master muted, no FX, ReaSynth failed, or cursor not at bar 1 — check `certification` and `instrumentBackend` |
+| `audibleOutputConfirmed = false` | Transport playing but peak meters stayed at 0: speakers/interface, master mute, or audio device. `debugText` shows `peak`. |
 | Wrong notes / random clip | You hit `create_midi_part` (dream_pop) instead of `melody_create` |
 
 Logs:

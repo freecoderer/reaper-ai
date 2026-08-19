@@ -143,6 +143,24 @@ int main() {
 
   {
     const auto decoded = parse_request_line(
+        R"({"requestId":"req_play0","command":{"type":"play","parameters":{"startSeconds":0}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.play.start_seconds.has_value());
+    CHECK(*decoded.command.play.start_seconds == 0.0);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_playbad","command":{"type":"play","parameters":{"startSeconds":-1}}})");
+    CHECK(decoded.ok);
+    const auto validated = validate_command(decoded.command);
+    CHECK(!validated.ok);
+    CHECK(validated.error.error->code == rpos::kErrorValidation);
+  }
+
+  {
+    const auto decoded = parse_request_line(
         R"({"requestId":"req_del","command":{"type":"delete_track","parameters":{"trackId":"track_abc"}}})");
     CHECK(decoded.ok);
     CHECK(validate_command(decoded.command).ok);
@@ -932,6 +950,175 @@ int main() {
   {
     const auto decoded = parse_request_line(
         R"({"requestId":"req_luaempty","command":{"type":"run_reascript","parameters":{}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(R"({"requestId":"req_mixall","command":{"type":"analyze_mix"}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::AnalyzeMix);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_mixsec","command":{"type":"analyze_mix","parameters":{"scope":"section","sectionType":"chorus","occurrence":1}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.analyze_mix.target.scope == "section");
+    CHECK(decoded.command.analyze_mix.target.section_type == "chorus");
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_mixrange","command":{"type":"analyze_mix","parameters":{"scope":"range","startSeconds":1.0,"endSeconds":3.5}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.analyze_mix.target.end_seconds.has_value());
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_mixbad","command":{"type":"analyze_mix","parameters":{"scope":"stems"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_cmp","command":{"type":"compare_mix","parameters":{"a":{"scope":"section","sectionType":"verse"},"b":{"scope":"section","sectionType":"chorus"},"intent":"bigger"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::CompareMix);
+    CHECK(decoded.command.compare_mix.has_a);
+    CHECK(decoded.command.compare_mix.has_b);
+    CHECK(decoded.command.compare_mix.intent == "bigger");
+    CHECK(decoded.command.compare_mix.a.section_type == "verse");
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_cmpnone","command":{"type":"compare_mix","parameters":{"intent":"bigger"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_cmpintent","command":{"type":"compare_mix","parameters":{"a":{"scope":"entire"},"b":{"scope":"entire"},"intent":"louder"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_master","command":{"type":"apply_master","parameters":{"intent":"streaming","keepDynamic":true}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.type == rpos::CommandType::ApplyMaster);
+    CHECK(decoded.command.apply_master.intent == "streaming");
+    CHECK(decoded.command.apply_master.keep_dynamic.has_value());
+    CHECK(*decoded.command.apply_master.keep_dynamic);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_masterdry","command":{"type":"apply_master","parameters":{"intent":"loud","dryRun":true,"scope":"range","startSeconds":1.0,"endSeconds":4.0}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.apply_master.dry_run.has_value());
+    CHECK(*decoded.command.apply_master.dry_run);
+    CHECK(decoded.command.apply_master.target.scope == "range");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_masterbad","command":{"type":"apply_master","parameters":{"intent":"jazz"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_dsp","command":{"type":"validate_dsp_graph","parameters":{"graph":{"type":"effect_graph","id":"graph_gain","name":"Gain","version":1,"nodes":[{"id":"gain_1","type":"gain","parameters":{"gainDb":0}}],"connections":[["input","gain_1"],["gain_1","output"]]}}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.type == rpos::CommandType::ValidateDspGraph);
+    CHECK(decoded.command.validate_dsp_graph.graph["name"] == "Gain");
+    CHECK(decoded.command.validate_dsp_graph.graph["nodes"].size() == 1);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_dsptop","command":{"type":"validate_dsp_graph","parameters":{"type":"effect_graph","name":"Top Gain","version":1,"nodes":[{"id":"gain_1","type":"gain","parameters":{"gainDb":0}}],"connections":[["input","gain_1"],["gain_1","output"]]}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.validate_dsp_graph.graph["name"] == "Top Gain");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_dspempty","command":{"type":"validate_dsp_graph","parameters":{}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insgen","command":{"type":"insert_generated_fx","parameters":{"trackId":"track_abc","intent":"dark_tape_delay"}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.type == rpos::CommandType::InsertGeneratedFx);
+    CHECK(decoded.command.insert_generated_fx.track_id == "track_abc");
+    CHECK(decoded.command.insert_generated_fx.intent == "dark_tape_delay");
+    CHECK(decoded.command.insert_generated_fx.source_track_id.empty());
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insgenreact","command":{"type":"insert_generated_fx","parameters":{"trackId":"track_abc","intent":"darken_on_kick","sourceTrackId":"track_kick"}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.insert_generated_fx.intent == "darken_on_kick");
+    CHECK(decoded.command.insert_generated_fx.source_track_id == "track_kick");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insgenbadsrc","command":{"type":"insert_generated_fx","parameters":{"trackId":"track_abc","intent":"darken_on_kick","sourceTrackId":"kick"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insgengraph","command":{"type":"insert_generated_fx","parameters":{"trackId":"track_abc","graph":{"type":"effect_graph","name":"Gain","version":1,"nodes":[{"id":"gain_1","type":"gain","parameters":{"gainDb":0}}],"connections":[["input","gain_1"],["gain_1","output"]]}}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.insert_generated_fx.graph["name"] == "Gain");
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insgenbad","command":{"type":"insert_generated_fx","parameters":{"trackId":"track_abc"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_macro","command":{"type":"set_effect_macro","parameters":{"trackId":"track_abc","fxId":"fx_1","macro":"Instability","amount":0.15}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.type == rpos::CommandType::SetEffectMacro);
+    CHECK(decoded.command.set_effect_macro.macro == "Instability");
+    CHECK(decoded.command.set_effect_macro.amount.has_value());
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_macroboth","command":{"type":"set_effect_macro","parameters":{"trackId":"track_abc","macro":"Melt","value":0.8,"delta":0.1}}})");
     CHECK(decoded.ok);
     CHECK(!validate_command(decoded.command).ok);
   }

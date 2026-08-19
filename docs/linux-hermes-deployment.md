@@ -180,15 +180,17 @@ Then:
 - "Analyze the current project."
 - "What key and chords are being used?"
 - "Make the guitar slightly more distant."
+- "Show me a plan to work this up."
+- "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."
 - "Undo that."
 
 Read-only questions must use snapshot/context tools only. If REAPER is unreachable, the agent should say so rather than invent tracks.
 
 ## MCP tools (small surface)
 
-Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`, `list_project_versions`, `diff_project_versions`
+Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`, `list_project_versions`, `diff_project_versions`, `analyze_mix`, `compare_mix`, `validate_dsp_graph`, `plan_production_workflow`, `check_reaper`, `get_last_observation`
 
-Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
+Action: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_master`, `insert_generated_fx`, `set_effect_macro`, `insert_reactive_fx`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_production_workflow`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
 
 `create_accompaniment` is source-conditioned drums/bass from an analyzable item. It is not general MIDI composition. Source-free melody/bass/pad uses `create_midi_part`. Missing writes (time signature, mute/solo) must be reported as capability gaps. Do not use REAPER GUI/computer-use as a fallback.
 
@@ -230,6 +232,8 @@ Then from Hermes Desktop on the `reaper` profile:
 9. `"8마디 드림팝 버스 만들어줘"` / `"create an 8-bar dream pop verse"` → `apply_production_plan` → Verse + Dream Pad + AI Melody; one undo restores. Do not chain raw create/apply tools for that request.
 10. `"키가 뭐야"` / `"analyze this project"` → `advise_project` → FACT/INFERENCE/SUGGESTION; snapshot undo/tracks unchanged.
 11. After advice, `"그 제안 적용해"` / `"apply that"` → `apply_advice` → snapshot differs in the intended way; verification reports before/after; one undo restores. Do not chain raw write tools for that request.
-12. `"이 버전 저장"` / `"save this as A"` → `capture_project_version`; after a mix change, `"Give me three versions"` lists stored names; `"I like A. Use that."` → `restore_project_version` returns tempo/volume/pan. Not Git; missing tracks are not recreated.
+12. `"이 버전 저장"` / `"save this as A"` → `capture_project_version`; after a mix change, `"Give me three versions"` lists stored names; `"I like A. Use that."` → `restore_project_version` with `confirm=true` returns tempo/volume/pan. Not Git; missing tracks are not recreated. Without confirm the tool returns `CONFIRM_REQUIRED` and does not write.
+13. `"Check whether REAPER is connected."` / `"리퍼 연결 확인"` → `check_reaper`. If `connected` is false, say REAPER unreachable — do not invent tracks.
+14. After a write, `get_last_observation` shows tool / Command IR / verification / error / `latencyMs` / `mutated`. `apply_master` also needs `confirm=true` (or `dryRun`).
 
 Phase 0–16 tests remain the Windows/Linux REAPER e2e suite (`tests/e2e/*.py`, including `test_snapshot.py` and `test_mcp.py`).

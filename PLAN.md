@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.18.0 C++ / MCP 0.24.0):** Phase 0–16, the Architectural Checkpoint, Phase 17–21, and CB-00–CB-04 are complete. **Architecture + dogfooding checkpoint (first audible melody) is the current pause point. Do not start Phase 22 yet.** This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`. Dogfood: `docs/first-sound.md`.
+**Current implementation (version 0.18.0 C++ / MCP 0.31.0):** Phase 0–16, the Architectural Checkpoint, Phase 17–28, and CB-00–CB-04 are complete. First audible melody is dogfooded. **Phase 28 (Reliability / Personal Production OS 1.0) is current.** There is no numbered Phase 29 in this PLAN. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`. Dogfood: `docs/first-sound.md`.
 
 ## 0. Project Definition
 
@@ -1455,6 +1455,8 @@ Native DSP belongs in the deterministic C++ core or a dedicated DSP library, sti
 
 ## 12.4 Minimal DSP Graph / DSP IR
 
+**Status:** Phase 24 implements offline validation (`validate_dsp_graph` in `src/dsp/graph.cpp`). Phase 25 compiles validated graphs to namespaced JSFX (`src/dsp/jsfx.cpp`) and inserts via `insert_generated_fx`. Phase 26 compiles sidechain graphs and creates the required REAPER send.
+
 A graph must be explicit enough to validate and compile without guessing.
 
 Required:
@@ -1627,7 +1629,7 @@ Runtime sandbox of generated JSFX:
 - compiler injects wet/dry, denormal protection, and an output limiter or clip guard
 - generated source is hashed and stored with the graph so undo / save can restore both
 
-The validator is deterministic code. It is not the LLM "being careful."
+The validator is deterministic code. It is not the LLM "being careful." Phase 24 exposes it as Command IR / MCP `validate_dsp_graph`. Invalid graphs return `DSP_GRAPH_INVALID` and never emit JSFX. Phase 25 compiles a validated graph to namespaced JSFX and inserts it; Phase 26 adds sidechain pins plus a REAPER send. Command IR / MCP results still never include JSFX source text.
 
 ## 12.7 Audio analysis interaction
 
@@ -2403,7 +2405,7 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 
 # 29. Development Phases
 
-**Status as of version 0.18.0 C++ / MCP 0.24.0 (PERSONAL-USE-FIRST):**
+**Status as of version 0.18.0 C++ / MCP 0.31.0 (PERSONAL-USE-FIRST):**
 
 | Phase | Name | Status |
 | --- | --- | --- |
@@ -2419,14 +2421,14 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | 19 | Personal AI Advisor | **complete** (MCP 0.21.0; C++ 0.18.0) |
 | 20 | Advice → Apply → Verify → Undo | **complete** (MCP 0.22.0; C++ 0.18.0) |
 | 21 | Snapshot History / Version Comparison | **complete** (MCP 0.23.0; C++ 0.18.0) |
-| Checkpoint | Architecture + first audible melody | **current** — not a numbered phase; `docs/first-sound.md`. Do not start Phase 22 |
-| 22 | Render + Mix Analysis | future (was old Phase 17) — **paused** |
-| 23 | Mastering MVP | future (was old Phase 18) |
-| 24 | DSP Graph IR + Validation | future (was old Phase 20) |
-| 25 | JSFX Custom Effect Synthesis | future (was old Phase 21) |
-| 26 | Audio-Reactive Generated Effects | future (was old Phase 22) |
-| 27 | Natural Language Production Workflows | future |
-| 28 | Reliability / Personal Production OS 1.0 | future |
+| Checkpoint | Architecture + first audible melody | **complete** — `docs/first-sound.md` |
+| 22 | Render + Mix Analysis | **complete** (MCP 0.25.0; C++ 0.18.0) |
+| 23 | Mastering MVP | **complete** (MCP 0.26.0; C++ 0.18.0) |
+| 24 | DSP Graph IR + Validation | **complete** (MCP 0.27.0; C++ 0.18.0) |
+| 25 | JSFX Custom Effect Synthesis | **complete** (MCP 0.28.0; C++ 0.18.0) |
+| 26 | Audio-Reactive Generated Effects | **complete** (MCP 0.29.0; C++ 0.18.0) |
+| 27 | Natural Language Production Workflows | **complete** (MCP 0.30.0; C++ 0.18.0) |
+| 28 | Reliability / Personal Production OS 1.0 | **complete** (MCP 0.31.0; C++ 0.18.0) |
 
 CB-00–CB-04 are capability-closure work, not a renumbering of Phases 0–18. Completed phases keep their numbers and history.
 
@@ -3257,7 +3259,7 @@ Store snapshot A
 
 ## Architecture + Dogfooding Checkpoint — First audible melody
 
-**Status:** implemented in-tree (MCP 0.24.0). Not a numbered product phase. **Do not start Phase 22 until this is dogfooded in REAPER.**
+**Status:** implemented in-tree (MCP 0.24.0). Not a numbered product phase. First-sound is dogfooded. Phase 22 follows.
 
 This is a temporary pause to prove:
 
@@ -3288,6 +3290,8 @@ Learnings to fold into PLAN.md after live dogfood (do not rewrite Phase 0–21 n
 
 Moved from old Phase 17. Preserve the previous requirements.
 
+**Status:** complete (MCP 0.25.0; C++ remains 0.18.0).
+
 Implement a render/analyze loop.
 
 Analyze:
@@ -3305,9 +3309,9 @@ Acceptance:
 "Make the chorus feel bigger than the verse."
 ```
 
-can be evaluated after rendering.
+can be evaluated after rendering (`compare_mix` with `intent=bigger`). Silent/failed analysis must not report success.
 
-This is the PRODUCE analysis milestone. See also §13–§14.
+This is the PRODUCE analysis milestone. See also §13–§14. Not auto-mixing. Not mastering.
 
 ---
 
@@ -3315,28 +3319,26 @@ This is the PRODUCE analysis milestone. See also §13–§14.
 
 Moved from old Phase 18. Preserve the existing workflow.
 
+**Status:** complete (MCP 0.26.0; C++ remains 0.18.0).
+
 User:
 
 ```text
 "Master this for streaming but keep it dynamic."
 ```
 
-Implement:
+Implemented:
 
 ```text
 Render
 → Analyze
 → Master Plan
-→ Execute
+→ Execute (master bus)
 → Render Again
 → Verify
 ```
 
-Do not aim for universal mastering intelligence initially.
-
-Focus on deterministic measurable targets.
-
-Acceptance: see First Mastering Acceptance Test.
+Deterministic measurable targets (streaming ≈ -14 LUFS / -1 dBTP, keep-dynamic gain cap). Stock ReaLimit on the master track, not creative track FX. One undo. See First Mastering Acceptance Test.
 
 ---
 
@@ -3344,25 +3346,27 @@ Acceptance: see First Mastering Acceptance Test.
 
 Moved from old Phase 20.
 
+**Status:** complete (MCP 0.27.0; C++ remains 0.18.0). Offline. No REAPER insert. No JSFX emission.
+
 The graph must be deterministic and validated before code generation.
 
-Offline. No REAPER insert yet.
-
-- typed DSP Graph schema
+- typed DSP Graph schema (`effect_graph`)
 - node whitelist
 - connection / cycle / feedback / gain validators
 - macro mapping checks
-- fixture graphs that must pass or fail
+- fixture graphs that must pass or fail (`tests/fixtures/dsp/`)
 
-Acceptance: invalid graphs are rejected without emitting JSFX.
+Acceptance: invalid graphs are rejected (`DSP_GRAPH_INVALID`) without emitting JSFX.
 
-See §12. This is EXTEND DSP, not an early personal-use blocker.
+See §12. This is EXTEND DSP, not an early personal-use blocker. Phase 26–28 are complete. This PLAN has no numbered Phase 29.
 
 ---
 
 ## Phase 25 — JSFX Custom Effect Synthesis
 
 Moved from old Phase 21.
+
+**Status:** complete (MCP 0.28.0; C++ remains 0.18.0). Deterministic compiler writes namespaced JSFX under `Effects/reaper_production_os/generated/`. LLM never emits JSFX/C++/EEL.
 
 Example:
 
@@ -3397,33 +3401,83 @@ Acceptance: see First Custom DSP Acceptance Test.
 
 Moved from old Phase 22.
 
+**Status:** complete (MCP 0.29.0; C++ remains 0.18.0). Sidechain / control-signal graphs compile to namespaced JSFX with extra input pins. Command IR `insert_generated_fx` with `sourceTrackId` creates a send onto dest channels 3/4. MCP `insert_reactive_fx` is a thin wrapper. LLM never emits JSFX/C++/EEL.
+
 Examples:
 
+- "Whenever the kick hits, make the guitar temporarily darker."
 - "Darken the guitar briefly whenever the kick hits."
 - envelope followers
 - modulation sources
 - sidechain-driven generated DSP
 - context-aware effects
 
-Sidechain / control-signal graphs plus REAPER routing.
+Pipeline:
+
+```text
+Natural language
+→ resolve kick and guitar
+→ DSP Graph (envelope follower → lowpass / darkness)
+→ validation
+→ JSFX generation (extra in_pin:sidechain)
+→ Command IR inserts FX and the sidechain send
+→ inspect routing + macros
+→ one undo restores FX and routing
+```
 
 Acceptance: see First Audio-Reactive DSP Acceptance Test.
+
+Phase 27 is complete. Phase 28 is complete. This PLAN has no numbered Phase 29.
 
 ---
 
 ## Phase 27 — Natural Language Production Workflows
 
-**Status:** future. After CB-00–CB-04 and Phases 19–26 as applicable.
+**Status:** complete (MCP 0.30.0; C++ remains 0.18.0). Not a new C++ Command IR type. Orchestrates existing engines: analyze (read) → section → parts → sound → mix → verify. Intermediate steps stay structured (`goal`, `constraints`, `steps`, `expectedChanges`, `risk`, `verification`). Users inspect the plan before Apply. Advice/Apply stay separate. Honest gaps; one user write = one undo.
 
-Orchestrate existing engines toward one user goal (analyze → section → parts → sound → mix → verify). Intermediate steps stay structured and traceable (`ProductionPlan`: goal, constraints, steps, expected changes, risk, verification). Users may inspect the plan before Apply.
+Canonical:
+
+- "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."
+- "Show me a plan to work this up."
+- Korean: `이거 작업 올려줘` / `작업 계획 보여줘`
+
+Do not steal existing matchers: "Make drums that fit this.", "Make this guitar dreamy and distant.", "create an 8-bar dream pop verse" (`apply_production_plan`).
+
+Ready: analyzable MIDI/audio source **and** a guitar track. Missing source → `NO_SOURCE`. Missing guitar → `TRACK_NOT_FOUND`. Inspect may still return the plan with `ready: false`.
+
+Apply path: snapshot+analysis (read) → CreateSection Verse if none → CreateAccompaniment drums+bass → MakeDreamier guitar → MoveInstrumentBackward guitar → snapshot digest verify. One undo restores writes.
+
+MCP: `plan_production_workflow` (read) then `apply_production_workflow` (`dryRun` compiles without mutating). Local loop short-circuits the same utterances.
+
+Pipeline:
+
+```text
+Natural language
+→ named workflow (work_this_up)
+→ inspectable ProductionPlan envelope
+→ existing Command IR (create_section / create_accompaniment / apply_sound / apply_mix)
+→ one execute_transaction
+→ snapshot verify
+→ one undo restores writes
+```
+
+Phase 28 is complete. This PLAN has no numbered Phase 29.
 
 ---
 
 ## Phase 28 — Reliability / Personal Production OS 1.0
 
-**Status:** future.
+**Status:** complete (MCP 0.31.0; C++ remains 0.18.0). Reliability layer over existing engines. Not a new C++ Command IR type. Prefer honest failure (“REAPER unreachable”, “capability missing”) over fake success. Confirm destructive bulk edits. Observe user request, resolved targets, Production IR, tools, Command IR, transaction, verification, errors, latency. Keep MCP high-level; do not turn it into a chatty raw-API surface (`ping` / `get_project_state` / `execute_transaction` stay internal).
 
-Prefer honest failure (“REAPER unreachable”, “capability missing”) over fake success. Confirm destructive bulk edits. Observe user request, resolved targets, Production IR, tools, Command IR, transaction, verification, errors, latency. Keep MCP high-level; do not turn it into a chatty raw-API surface.
+Canonical:
+
+- "Check whether REAPER is connected." / `리퍼 연결 확인`
+- Destructive bulk MCP writes: `apply_master` and `restore_project_version` require `confirm=true` (or `dryRun`). Without confirm → `CONFIRM_REQUIRED`, no REAPER write.
+- Local-loop `"I like B. Use that."` remains an explicit restore ask and does not need a second confirm flag.
+
+Disconnected `check_reaper` returns `connected: false` with `error.code` `REAPER_DISCONNECTED`. It never invents a session. Time-signature write remains `CAPABILITY_GAP`. Existing matchers are not stolen.
+
+MCP: `check_reaper` (read; wraps Command IR `ping`), `get_last_observation` (process-local). Observation records tool, plan, Command IR, verification, error, `latencyMs`, `mutated`.
 
 Natural Language REAPER OS 1.0 is judged by whether a user can express a normal production intention and have it safely resolved, executed, verified, and undone — not by phase count.
 
@@ -3679,7 +3733,7 @@ Named-plugin and ordered-chain variants, also future:
 
 # 35. First Custom DSP Acceptance Test
 
-This is a future milestone (Phase 25). It is not part of the first create-track control slice.
+This is a completed milestone (Phase 25). It is not part of the first create-track control slice.
 
 ```text
 User:
@@ -3703,7 +3757,7 @@ User:
 
 # 36. First Audio-Reactive DSP Acceptance Test
 
-This is a future milestone (Phase 26). It is not part of the first create-track control slice.
+This is a completed milestone (Phase 26). It is not part of the first create-track control slice.
 
 ```text
 User:
@@ -3722,7 +3776,7 @@ User:
 
 # 37. First Mastering Acceptance Test
 
-This is a future milestone (Phase 23).
+This is a completed milestone (Phase 23).
 
 ```text
 1. Render the current mix.
@@ -3865,26 +3919,26 @@ Advice → Apply → Verify → Undo     ← Phase 20 complete
 ↓
 Snapshot History / Version Compare ← Phase 21 complete
 ↓
-Architecture + dogfooding checkpoint  ← current (first audible melody; not a phase)
+Architecture + dogfooding checkpoint  ← complete (first audible melody)
 ↓
 PRODUCE
-Render / Mix Analysis              ← Phase 22 (paused)
+Render / Mix Analysis              ← Phase 22 complete
 ↓
-Mastering MVP                      ← Phase 23
+Mastering MVP                      ← Phase 23 complete
 ↓
 EXTEND DSP
-DSP Graph IR + Validation          ← Phase 24
+DSP Graph IR + Validation          ← Phase 24 complete
 ↓
-JSFX Custom Effect Synthesis       ← Phase 25
+JSFX Custom Effect Synthesis       ← Phase 25 complete
 ↓
-Audio-Reactive Generated FX        ← Phase 26
+Audio-Reactive Generated FX        ← Phase 26 complete
 ↓
-Natural Language workflows         ← Phase 27
+Natural Language workflows         ← Phase 27 complete
 ↓
-Reliability / Production OS 1.0    ← Phase 28
+Reliability / Production OS 1.0    ← Phase 28 complete
 ```
 
-The architectural checkpoint is complete. Phase 17–21 and CB-00–CB-04 are complete. The first-sound dogfooding checkpoint is current. Do not start Phase 22 unless asked. Do not jump to mastering or generated DSP before render/mix analysis exists.
+The architectural checkpoint is complete. Phase 17–28 and CB-00–CB-04 are complete. The first-sound dogfooding checkpoint is complete. Personal Production OS 1.0 is the current surface. This PLAN has no numbered Phase 29.
 
 ---
 
@@ -3925,15 +3979,15 @@ When working on this repository:
 
 # 41. Current Session Goal
 
-**Version:** 0.18.0 C++ / MCP 0.24.0  
-**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21  
-**Current milestone:** Architecture + dogfooding checkpoint (first audible melody)  
-**Do not start:** Phase 22  
+**Version:** 0.18.0 C++ / MCP 0.31.0  
+**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21, first-sound dogfood, Phase 22, Phase 23, Phase 24, Phase 25, Phase 26, Phase 27, Phase 28  
+**Current milestone:** Phase 28 Reliability / Personal Production OS 1.0 (just implemented)  
+**Do not start:** a numbered Phase 29 — this PLAN stops at OS 1.0  
 **Project mode:** PERSONAL-USE-FIRST
 
-Do not attempt the full roadmap. Do not implement render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested. Prove `docs/first-sound.md` in REAPER first.
+Do not attempt the full roadmap. Do not invent a numbered Phase 29.
 
-Phase 21 added named logical versions (`capture_project_version` / `diff_project_versions` / `restore_project_version`). Not Git and not undo history. Restore is mix-level (tempo/volume/pan). Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
+Phase 28 added honest connectivity (`check_reaper`), confirm gates on `apply_master` / `restore_project_version`, and process-local observation (`get_last_observation`). C++ stays 0.18.0. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
 Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 

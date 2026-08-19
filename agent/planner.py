@@ -339,6 +339,33 @@ _TELEPHONE = re.compile(
     rf"|give(?:\s+the)?\s+({_INSTR})\s+a\s+telephone\s+effect)$",
     re.IGNORECASE,
 )
+_DARK_TAPE = re.compile(
+    r"^(?:please\s+)?(?:create|make|add)(?:\s+me)?(?:\s+a|\s+an)?\s+"
+    r"dark(?:\s+and)?\s+unstable\s+tape\s+delay"
+    r"(?:\s+(?:on|for)(?:\s+(?:this|the|that))?\s+(.+))?$",
+    re.IGNORECASE,
+)
+_INCREASE_MACRO = re.compile(
+    r"^(?:please\s+)?(?:increase|raise|boost)\s+(melt|instability|darkness|feedback|mix)"
+    r"(?:\s+(?:on|of)(?:\s+(?:this|the|that))?\s+(.+))?$",
+    re.IGNORECASE,
+)
+_KICK_DARKEN = re.compile(
+    r"^(?:please\s+)?(?:whenever|when)\s+(?:the\s+)?(.+?)\s+hits?,"
+    r"\s+make(?:\s+(?:this|the|that))?\s+(.+?)\s+"
+    r"(?:temporarily\s+|briefly\s+)?(?:darker|go\s+underwater)$",
+    re.IGNORECASE,
+)
+_KICK_DARKEN_ALT = re.compile(
+    r"^(?:please\s+)?darken(?:\s+(?:this|the|that))?\s+(.+?)\s+"
+    r"(?:briefly\s+|temporarily\s+)?whenever\s+(?:the\s+)?(.+?)\s+hits?$",
+    re.IGNORECASE,
+)
+_KICK_DARKEN_MAKE = re.compile(
+    r"^(?:please\s+)?make(?:\s+(?:this|the|that))?\s+(.+?)\s+"
+    r"(?:temporarily\s+|briefly\s+)?darker\s+whenever\s+(?:the\s+)?(.+?)\s+hits?$",
+    re.IGNORECASE,
+)
 _COPY_FX_DIST = re.compile(
     r"^(?:please\s+)?copy(?:\s+the)?\s+(?:effect|fx)\s+chain\s+from(?:\s+the)?\s+(.+?)\s+to(?:\s+the)?\s+(.+?)"
     r",\s+but\s+add\s+(?:slightly\s+)?more\s+distortion$",
@@ -1038,6 +1065,75 @@ def match_mvp_utterance(utterance: str, project_state: dict[str, Any] | None = N
             {
                 "plan": f"Create a send from {source} to {dest}.",
                 "intents": [{"type": "CreateSend", "target": source, "dest": dest, "amount": 0.6}],
+            }
+        )
+
+    dark_tape = _DARK_TAPE.match(text)
+    if dark_tape:
+        target = dark_tape.group(1)
+        intent: dict[str, Any] = {"type": "InsertGeneratedFX", "intent": "dark_tape_delay"}
+        if target and target.strip():
+            intent["target"] = target.strip()
+        return parse_production_plan(
+            {
+                "plan": "Create a dark unstable tape delay (generated JSFX).",
+                "intents": [intent],
+            }
+        )
+
+    increase_macro = _INCREASE_MACRO.match(text)
+    if increase_macro:
+        macro_raw = increase_macro.group(1).strip()
+        macro = macro_raw[:1].upper() + macro_raw[1:].lower()
+        if macro_raw.lower() == "mix":
+            macro = "Mix"
+        target = increase_macro.group(2)
+        intent = {"type": "SetEffectMacro", "macro": macro, "amount": 0.15}
+        if target and target.strip():
+            intent["target"] = target.strip()
+        return parse_production_plan(
+            {
+                "plan": f"Increase the {macro} macro on the generated effect.",
+                "intents": [intent],
+            }
+        )
+
+    kick_darken = _KICK_DARKEN.match(text) or _KICK_DARKEN_MAKE.match(text)
+    if kick_darken:
+        if kick_darken.re is _KICK_DARKEN:
+            source = kick_darken.group(1).strip()
+            target = kick_darken.group(2).strip()
+        else:
+            target = kick_darken.group(1).strip()
+            source = kick_darken.group(2).strip()
+        return parse_production_plan(
+            {
+                "plan": f"Darken the {target} whenever the {source} hits (generated sidechain FX).",
+                "intents": [
+                    {
+                        "type": "InsertReactiveFX",
+                        "intent": "darken_on_kick",
+                        "target": target,
+                        "source": source,
+                    }
+                ],
+            }
+        )
+    kick_darken_alt = _KICK_DARKEN_ALT.match(text)
+    if kick_darken_alt:
+        target = kick_darken_alt.group(1).strip()
+        source = kick_darken_alt.group(2).strip()
+        return parse_production_plan(
+            {
+                "plan": f"Darken the {target} whenever the {source} hits (generated sidechain FX).",
+                "intents": [
+                    {
+                        "type": "InsertReactiveFX",
+                        "intent": "darken_on_kick",
+                        "target": target,
+                        "source": source,
+                    }
+                ],
             }
         )
 

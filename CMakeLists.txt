@@ -66,13 +66,17 @@ add_library(reaper_os_protocol STATIC
   src/analysis/midi.cpp
   src/analysis/audio.cpp
   src/analysis/harmony.cpp
+  src/analysis/mix.cpp
   src/production/accompaniment.cpp
   src/production/midi_part.cpp
   src/production/arrangement.cpp
   src/production/mixing.cpp
+  src/production/mastering.cpp
   src/production/sound_design.cpp
   src/production/automation.cpp
   src/plugins/capabilities.cpp
+  src/dsp/graph.cpp
+  src/dsp/jsfx.cpp
   src/state/context.cpp
 )
 target_include_directories(reaper_os_protocol PUBLIC "${CMAKE_SOURCE_DIR}/src")
@@ -97,6 +101,7 @@ add_library(reaper_production_os SHARED
   src/reaper/automation.cpp
   src/reaper/sends.cpp
   src/reaper/sections.cpp
+  src/reaper/render.cpp
   src/timeline/reaper_map.cpp
   src/state/inspector.cpp
   src/state/analyze.cpp
@@ -193,6 +198,8 @@ if(MSVC)
   set_property(TARGET protocol_tests PROPERTY
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_compile_options(protocol_tests PRIVATE /W3 /EHsc /utf-8)
+  # Command is a fat value type; this test keeps many DecodeResults in one frame.
+  target_link_options(protocol_tests PRIVATE /STACK:8388608)
 endif()
 add_test(NAME protocol_tests COMMAND protocol_tests)
 
@@ -213,6 +220,15 @@ if(MSVC)
   target_compile_options(analysis_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME analysis_tests COMMAND analysis_tests)
+
+add_executable(mix_tests tests/unit/test_mix.cpp)
+target_link_libraries(mix_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET mix_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(mix_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME mix_tests COMMAND mix_tests)
 
 add_executable(accompaniment_tests tests/unit/test_accompaniment.cpp)
 target_link_libraries(accompaniment_tests PRIVATE reaper_os_protocol)
@@ -249,6 +265,25 @@ if(MSVC)
   target_compile_options(mixing_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME mixing_tests COMMAND mixing_tests)
+
+add_executable(mastering_tests tests/unit/test_mastering.cpp)
+target_link_libraries(mastering_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET mastering_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(mastering_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME mastering_tests COMMAND mastering_tests)
+
+add_executable(dsp_graph_tests tests/unit/test_dsp_graph.cpp)
+target_link_libraries(dsp_graph_tests PRIVATE reaper_os_protocol)
+target_compile_definitions(dsp_graph_tests PRIVATE RPOS_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/dsp")
+if(MSVC)
+  set_property(TARGET dsp_graph_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(dsp_graph_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME dsp_graph_tests COMMAND dsp_graph_tests)
 
 add_executable(plugin_tests tests/unit/test_plugins.cpp)
 target_link_libraries(plugin_tests PRIVATE reaper_os_protocol)

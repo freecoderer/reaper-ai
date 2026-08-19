@@ -1,0 +1,16 @@
+{
+  "type": "effect_graph",
+  "id": "graph_silent_cycle",
+  "name": "Silent Cycle",
+  "version": 1,
+  "nodes": [
+    { "id": "gain_a", "type": "gain", "parameters": { "gainDb": 0 } },
+    { "id": "gain_b", "type": "gain", "parameters": { "gainDb": 0 } }
+  ],
+  "connections": [
+    ["input", "gain_a"],
+    ["gain_a", "gain_b"],
+    ["gain_b", "gain_a"],
+    ["gain_b", "output"]
+  ]
+}

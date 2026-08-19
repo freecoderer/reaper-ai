@@ -1,0 +1,10 @@
+{
+  "type": "effect_graph",
+  "id": "graph_long_delay",
+  "name": "Long Delay",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 3000 } }
+  ],
+  "connections": [["input", "delay_1"], ["delay_1", "output"]]
+}

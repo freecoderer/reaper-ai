@@ -308,12 +308,8 @@ $built = Join-Path $Root "build\reaper_production_os.dll"
 if (-not (Test-Path -LiteralPath $built)) {
     throw "Build did not produce $built"
 }
-if (-not (Test-Path -LiteralPath $dllDest)) {
-    Write-Info "POST_BUILD copy missing; copying DLL to $dllDest"
-    New-Item -ItemType Directory -Force -Path (Split-Path $dllDest) | Out-Null
-    Copy-Item -LiteralPath $built -Destination $dllDest -Force
-}
-
+New-Item -ItemType Directory -Force -Path (Split-Path $dllDest) | Out-Null
+Copy-Item -LiteralPath $built -Destination $dllDest -Force
 Write-Info "Plugin: $dllDest"
 
 $scriptSrc = Join-Path $Root "reascripts\reaper_ai\write_midi.lua"

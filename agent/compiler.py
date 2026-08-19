@@ -23,6 +23,8 @@ ALLOWED_COMMAND_TYPES = {
     "apply_mix",
     "apply_sound",
     "apply_effect_automation",
+    "insert_generated_fx",
+    "set_effect_macro",
     "set_track_volume",
     "undo",
     "redo",
@@ -524,6 +526,55 @@ def compile_intent(
         if "bars" in intent.fields:
             parameters["bars"] = float(intent.fields["bars"])
         return [{"type": "apply_effect_automation", "parameters": parameters}]
+    if intent.type == "InsertGeneratedFX":
+        parameters: dict[str, Any] = {}
+        if intent.fields.get("intent"):
+            parameters["intent"] = str(intent.fields["intent"])
+        if isinstance(intent.fields.get("graph"), dict):
+            parameters["graph"] = intent.fields["graph"]
+        if "intent" not in parameters and "graph" not in parameters:
+            parameters["intent"] = "dark_tape_delay"
+        target = intent.fields.get("target", intent.fields.get("trackId"))
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        source = intent.fields.get("source", intent.fields.get("sourceTrackId"))
+        source_id = _resolve_track_id(source, context, project_state, pending_names=pending, required=False)
+        if source_id:
+            parameters["sourceTrackId"] = source_id
+        return [{"type": "insert_generated_fx", "parameters": parameters}]
+    if intent.type == "InsertReactiveFX":
+        parameters: dict[str, Any] = {}
+        if intent.fields.get("intent"):
+            parameters["intent"] = str(intent.fields["intent"])
+        if isinstance(intent.fields.get("graph"), dict):
+            parameters["graph"] = intent.fields["graph"]
+        if "intent" not in parameters and "graph" not in parameters:
+            parameters["intent"] = "darken_on_kick"
+        target = intent.fields.get("target", intent.fields.get("trackId"))
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        source = intent.fields.get("source", intent.fields.get("sourceTrackId"))
+        source_id = _resolve_track_id(source, context, project_state, pending_names=pending, required=True)
+        if source_id:
+            parameters["sourceTrackId"] = source_id
+        return [{"type": "insert_generated_fx", "parameters": parameters}]
+    if intent.type == "SetEffectMacro":
+        parameters = {"macro": str(intent.fields["macro"])}
+        target = intent.fields.get("target", intent.fields.get("trackId"))
+        track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)
+        if track_id:
+            parameters["trackId"] = track_id
+        if intent.fields.get("fxId"):
+            parameters["fxId"] = str(intent.fields["fxId"])
+        if "value" in intent.fields:
+            parameters["value"] = float(intent.fields["value"])
+        elif "delta" in intent.fields:
+            parameters["delta"] = float(intent.fields["delta"])
+        elif "amount" in intent.fields:
+            parameters["amount"] = float(intent.fields["amount"])
+        return [{"type": "set_effect_macro", "parameters": parameters}]
     if intent.type == "MakeQuieter":
         target = intent.fields.get("target", intent.fields.get("trackId"))
         track_id = _resolve_track_id(target, context, project_state, pending_names=pending, required=True)

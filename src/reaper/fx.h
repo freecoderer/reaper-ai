@@ -36,6 +36,7 @@ struct FxInfo {
 
 std::vector<FxInfo> list_track_fx(MediaTrack* track);
 std::vector<FxInfo> list_track_fx_by_id(const std::string& track_id);
+std::vector<FxInfo> list_master_fx();
 std::optional<FxInfo> inspect_track_fx(MediaTrack* track, int index);
 std::optional<FxInfo> find_track_fx(MediaTrack* track, const std::string& fx_id, const std::optional<int>& index);
 bool fx_name_matches(const std::string& fx_name, const std::string& needle);

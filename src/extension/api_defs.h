@@ -26,9 +26,12 @@
 #define REAPERAPI_WANT_GetMediaItemTake_Source
 #define REAPERAPI_WANT_GetMediaSourceLength
 #define REAPERAPI_WANT_GetMediaSourceType
+#define REAPERAPI_WANT_GetMasterTrack
 #define REAPERAPI_WANT_GetMediaTrackInfo_Value
 #define REAPERAPI_WANT_GetPlayState
 #define REAPERAPI_WANT_GetProjectLength
+#define REAPERAPI_WANT_GetSetProjectInfo
+#define REAPERAPI_WANT_GetSetProjectInfo_String
 #define REAPERAPI_WANT_GetProjectTimeSignature2
 #define REAPERAPI_WANT_GetExtState
 #define REAPERAPI_WANT_GetProjExtState
@@ -63,6 +66,7 @@
 #define REAPERAPI_WANT_plugin_register
 #define REAPERAPI_WANT_SelectAllMediaItems
 #define REAPERAPI_WANT_SetCurrentBPM
+#define REAPERAPI_WANT_SetEditCurPos
 #define REAPERAPI_WANT_SetMediaItemInfo_Value
 #define REAPERAPI_WANT_SetMediaItemSelected
 #define REAPERAPI_WANT_SetMediaItemTake_Source
@@ -76,6 +80,7 @@
 #define REAPERAPI_WANT_TimeMap2_timeToBeats
 #define REAPERAPI_WANT_TimeMap2_timeToQN
 #define REAPERAPI_WANT_TimeMap_GetTimeSigAtTime
+#define REAPERAPI_WANT_Track_GetPeakInfo
 #define REAPERAPI_WANT_EnumInstalledFX
 #define REAPERAPI_WANT_TrackFX_AddByName
 #define REAPERAPI_WANT_TrackFX_CopyToTrack

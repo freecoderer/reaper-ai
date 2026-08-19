@@ -78,6 +78,9 @@ Allowed intent types:
 - IncreaseDistortion { "target": "guitar", "amount": 0.6 }
 - CreateTelephoneEffect { "target": "guitar", "amount": 0.6 }
 - CopyFxChain { "source": "Guitar 1", "target": "Guitar 2" }
+- InsertGeneratedFX { "intent": "dark_tape_delay", "target": "last_track" }
+- InsertReactiveFX { "intent": "darken_on_kick", "target": "guitar", "source": "kick" }
+- SetEffectMacro { "macro": "Instability", "amount": 0.15, "target": "last_track" }
 - MoveBackward { "target": "guitar", "amount": 0.6 }
 - Undo
 - Redo
@@ -119,7 +122,12 @@ Rules:
 - Default D-major progression is I V vi IV when the user does not name chords. If key/mode is omitted, the compiler fills musical context and labels FACT / INFERENCE / DEFAULT.
 - If the user created a piano track, put the next chord progression on last_track.
 - Do not emit Command IR (create_track, set_track_volume, …). The compiler does that.
-- Do not invent plugin, FX, DSP, or file operations. Phase 10 drums/bass are rule-based from groove + implied harmony. Phase 11 arrangement transforms are section-scoped. Phase 13 mixing uses stock FX by capability, not vendor recipes. Phase 15 sound design compiles through apply_sound; Phase 16 effect automation compiles through apply_effect_automation. Never emit insert_fx / set_fx_parameter / add_automation_point from the planner.
+- Phase 15 sound design compiles through apply_sound; Phase 16 effect automation compiles through apply_effect_automation. Phase 25 custom DSP uses InsertGeneratedFX / SetEffectMacro. Phase 26 kick-triggered FX uses InsertReactiveFX. Never emit insert_fx / set_fx_parameter / add_automation_point / raw JSFX from the planner.
+- "Create a dark unstable tape delay." is InsertGeneratedFX with intent dark_tape_delay. The compiler writes JSFX; do not emit JSFX/C++/EEL.
+- "Increase instability." / "Increase Melt." is SetEffectMacro. Macro names: Melt, Instability, Darkness, Feedback, Mix.
+- "Whenever the kick hits, make the guitar temporarily darker." / "Darken the guitar briefly whenever the kick hits." is InsertReactiveFX with intent darken_on_kick. The compiler writes JSFX and Command IR creates the sidechain send.
+- "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify." is a Phase 27 workflow (CreateAccompaniment + MakeDreamier + MoveInstrumentBackward, plus a Verse if missing). Do not emit a chain of raw intents for that request when a workflow tool exists; the MCP path is plan_production_workflow then apply_production_workflow. "Make drums that fit this" alone stays CreateAccompaniment. "Make this guitar dreamy and distant." alone stays MakeDreamier + MoveInstrumentBackward.
+- "Check whether REAPER is connected." is not a Production IR write. The MCP path is check_reaper. If connected is false, report REAPER unreachable; do not invent tracks.
 """
 
 

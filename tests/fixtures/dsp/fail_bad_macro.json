@@ -1,0 +1,11 @@
+{
+  "type": "effect_graph",
+  "id": "graph_bad_macro",
+  "name": "Bad Macro",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 100 } }
+  ],
+  "connections": [["input", "delay_1"], ["delay_1", "output"]],
+  "macros": [{ "name": "Ghost", "mapping": ["delay_1.notAParam"] }]
+}

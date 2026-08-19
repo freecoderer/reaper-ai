@@ -32,6 +32,9 @@ PY
 
 wait_for_port
 
+# Headless xvfb often has no audio device; structural first-sound still runs.
+export REAPER_AI_SKIP_AUDIBLE="${REAPER_AI_SKIP_AUDIBLE:-1}"
+
 tests=(
   tests/e2e/test_create_track_undo.py
   tests/e2e/test_track_ops.py
@@ -58,6 +61,13 @@ tests=(
   tests/e2e/test_snapshot.py
   tests/e2e/test_mcp.py
   tests/e2e/test_prototype_melody.py
+  tests/e2e/test_mix_analysis.py
+  tests/e2e/test_mastering.py
+  tests/e2e/test_dsp_graph.py
+  tests/e2e/test_generated_fx.py
+  tests/e2e/test_reactive_fx.py
+  tests/e2e/test_workflow.py
+  tests/e2e/test_reliability.py
 )
 
 failed=0

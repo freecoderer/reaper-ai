@@ -1,0 +1,10 @@
+{
+  "type": "effect_graph",
+  "id": "graph_no_out",
+  "name": "No Output",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 100 } }
+  ],
+  "connections": [["input", "delay_1"]]
+}

@@ -48,7 +48,7 @@ def parse_result_text(text: str) -> dict[str, Any]:
         payload[key] = value
     ok_raw = str(payload.get("ok") or "")
     payload["ok"] = ok_raw == "1" or ok_raw.lower() == "true"
-    for numeric in ("inserted", "deleted", "fxIndex", "noteCountPlanned", "instrumentReused"):
+    for numeric in ("inserted", "deleted", "fxIndex", "noteCountPlanned", "instrumentReused", "trackMuted"):
         if numeric in payload:
             try:
                 payload[numeric] = int(float(payload[numeric]))

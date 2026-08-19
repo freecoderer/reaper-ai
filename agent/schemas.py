@@ -42,6 +42,9 @@ ALLOWED_INTENT_TYPES = {
     "IncreaseReverbIntoSection",
     "RiseDelayFeedback",
     "RestrictEffectToSection",
+    "InsertGeneratedFX",
+    "InsertReactiveFX",
+    "SetEffectMacro",
     "Undo",
     "Redo",
 }
@@ -74,6 +77,21 @@ _SOUND_INTENTS = {
     "IncreaseDistortion",
     "CreateTelephoneEffect",
     "CopyFxChain",
+}
+_DSP_INTENTS = {
+    "InsertGeneratedFX",
+    "InsertReactiveFX",
+    "SetEffectMacro",
+}
+_FORBIDDEN_DSP_KEYS = {
+    "jsfx",
+    "eel",
+    "cpp",
+    "c++",
+    "code",
+    "pluginsource",
+    "generatedsource",
+    "shader",
 }
 _AUTOMATION_INTENTS = {
     "IncreaseReverbIntoSection",
@@ -235,6 +253,113 @@ def _parse_sound_fields(fields: dict[str, Any], intent_type: str) -> dict[str, A
             raise UnsupportedIntent("CopyFxChain.target is required.", "INVALID_PLAN")
     elif "target" not in parsed:
         raise UnsupportedIntent(f"{intent_type}.target is required.", "INVALID_PLAN")
+    return parsed
+
+
+def _collect_alnum_keys(value: Any, found: list[str]) -> None:
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            folded = "".join(ch for ch in str(key).lower() if ch.isalnum())
+            found.append(folded)
+            _collect_alnum_keys(nested, found)
+    elif isinstance(value, list):
+        for nested in value:
+            _collect_alnum_keys(nested, found)
+
+
+def _reject_executable_dsp(fields: dict[str, Any], intent_type: str) -> None:
+    keys: list[str] = []
+    _collect_alnum_keys(fields, keys)
+    for key in keys:
+        if key in _FORBIDDEN_DSP_KEYS:
+            raise UnsupportedIntent(
+                f"{intent_type} must not contain executable DSP source fields.",
+                "INVALID_PLAN",
+            )
+
+
+def _parse_generated_fx_fields(fields: dict[str, Any], intent_type: str) -> dict[str, Any]:
+    _reject_executable_dsp(fields, intent_type)
+    parsed: dict[str, Any] = {}
+    if "target" in fields and fields["target"] is not None:
+        if not isinstance(fields["target"], str) or not fields["target"].strip():
+            raise UnsupportedIntent(f"{intent_type}.target must be a string.", "INVALID_PLAN")
+        parsed["target"] = fields["target"].strip()
+    if "trackId" in fields and fields["trackId"] is not None:
+        track_id = fields["trackId"]
+        if not isinstance(track_id, str) or not track_id.startswith("track_") or "\0" in track_id:
+            raise UnsupportedIntent(f"{intent_type}.trackId must be a track_... identifier.", "INVALID_PLAN")
+        parsed["trackId"] = track_id
+    if "source" in fields and fields["source"] is not None:
+        if not isinstance(fields["source"], str) or not fields["source"].strip():
+            raise UnsupportedIntent(f"{intent_type}.source must be a string.", "INVALID_PLAN")
+        parsed["source"] = fields["source"].strip()
+    if "sourceTrackId" in fields and fields["sourceTrackId"] is not None:
+        source_id = fields["sourceTrackId"]
+        if not isinstance(source_id, str) or not source_id.startswith("track_") or "\0" in source_id:
+            raise UnsupportedIntent(f"{intent_type}.sourceTrackId must be a track_... identifier.", "INVALID_PLAN")
+        parsed["sourceTrackId"] = source_id
+    if intent_type == "InsertGeneratedFX":
+        if "intent" in fields and fields["intent"] is not None:
+            if not isinstance(fields["intent"], str) or not fields["intent"].strip():
+                raise UnsupportedIntent("InsertGeneratedFX.intent must be a string.", "INVALID_PLAN")
+            parsed["intent"] = fields["intent"].strip().lower().replace(" ", "_").replace("-", "_")
+        if "graph" in fields and fields["graph"] is not None:
+            graph = fields["graph"]
+            if not isinstance(graph, dict) or "nodes" not in graph:
+                raise UnsupportedIntent("InsertGeneratedFX.graph must be an effect_graph object.", "INVALID_PLAN")
+            parsed["graph"] = graph
+        if "intent" not in parsed and "graph" not in parsed:
+            parsed["intent"] = "dark_tape_delay"
+    elif intent_type == "InsertReactiveFX":
+        if "intent" in fields and fields["intent"] is not None:
+            if not isinstance(fields["intent"], str) or not fields["intent"].strip():
+                raise UnsupportedIntent("InsertReactiveFX.intent must be a string.", "INVALID_PLAN")
+            parsed["intent"] = fields["intent"].strip().lower().replace(" ", "_").replace("-", "_")
+        if "graph" in fields and fields["graph"] is not None:
+            graph = fields["graph"]
+            if not isinstance(graph, dict) or "nodes" not in graph:
+                raise UnsupportedIntent("InsertReactiveFX.graph must be an effect_graph object.", "INVALID_PLAN")
+            parsed["graph"] = graph
+        if "intent" not in parsed and "graph" not in parsed:
+            parsed["intent"] = "darken_on_kick"
+        if "source" not in parsed and "sourceTrackId" not in parsed:
+            raise UnsupportedIntent("InsertReactiveFX.source is required.", "INVALID_PLAN")
+        if "target" not in parsed and "trackId" not in parsed:
+            raise UnsupportedIntent("InsertReactiveFX.target is required.", "INVALID_PLAN")
+    else:
+        macro = fields.get("macro")
+        if not isinstance(macro, str) or not macro.strip() or len(macro) > 32 or "\0" in macro:
+            raise UnsupportedIntent("SetEffectMacro.macro must be 1-32 characters.", "INVALID_PLAN")
+        parsed["macro"] = macro.strip()
+        if "fxId" in fields and fields["fxId"] is not None:
+            fx_id = fields["fxId"]
+            if not isinstance(fx_id, str) or not fx_id.startswith("fx_") or "\0" in fx_id:
+                raise UnsupportedIntent("SetEffectMacro.fxId must be an fx_... identifier.", "INVALID_PLAN")
+            parsed["fxId"] = fx_id
+        setters = 0
+        if "value" in fields and fields["value"] is not None:
+            value = fields["value"]
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise UnsupportedIntent("SetEffectMacro.value must be a number.", "INVALID_PLAN")
+            parsed["value"] = float(value)
+            setters += 1
+        if "delta" in fields and fields["delta"] is not None:
+            delta = fields["delta"]
+            if not isinstance(delta, (int, float)) or isinstance(delta, bool) or not -1.0 <= float(delta) <= 1.0:
+                raise UnsupportedIntent("SetEffectMacro.delta must be between -1 and 1.", "INVALID_PLAN")
+            parsed["delta"] = float(delta)
+            setters += 1
+        if "amount" in fields and fields["amount"] is not None:
+            amount = fields["amount"]
+            if not isinstance(amount, (int, float)) or isinstance(amount, bool) or not 0.01 <= float(amount) <= 1.0:
+                raise UnsupportedIntent("SetEffectMacro.amount must be between 0.01 and 1.0.", "INVALID_PLAN")
+            parsed["amount"] = float(amount)
+            setters += 1
+        if setters > 1:
+            raise UnsupportedIntent("SetEffectMacro accepts only one of value, delta, or amount.", "INVALID_PLAN")
+        if setters == 0:
+            parsed["amount"] = 0.15
     return parsed
 
 
@@ -600,6 +725,8 @@ def parse_intent(raw: Any) -> Intent:
         fields = _parse_sound_fields(fields, intent_type)
     elif intent_type in _AUTOMATION_INTENTS:
         fields = _parse_automation_fields(fields, intent_type)
+    elif intent_type in _DSP_INTENTS:
+        fields = _parse_generated_fx_fields(fields, intent_type)
     elif intent_type == "MakeQuieter":
         factor = fields.get("factor", 0.5)
         if not isinstance(factor, (int, float)) or isinstance(factor, bool):

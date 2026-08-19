@@ -2,7 +2,7 @@
 
 Natural-Language Music Production OS on REAPER. 장기 방향은 [PLAN.md](PLAN.md)를 따른다.
 
-Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00–CB-04, Phase 19–21 완료 (C++ 0.18.0, MCP 0.24.0). **Architecture + dogfooding checkpoint (first audible melody) is current. Phase 22는 아직 시작하지 않는다.** 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 첫 소리 절차는 [docs/first-sound.md](docs/first-sound.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
+Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00–CB-04, Phase 19–21, first-sound dogfood, Phase 22–28 완료 (C++ 0.18.0, MCP 0.31.0). **Phase 28 Reliability / Personal Production OS 1.0 is current.** There is no numbered Phase 29. 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 첫 소리 절차는 [docs/first-sound.md](docs/first-sound.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
 
 Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP, 설치된 플러그인 레지스트리와 트랙 FX 검사/삽입/파라미터, capability로 플러그인을 고르는 Sound Design / Effects Engine MVP, 섹션·타임라인 기준 FX 오토메이션. LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
 
@@ -19,12 +19,14 @@ Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소
 → 19 Personal AI Advisor          ← complete (MCP 0.21.0)
 → 20 Advice → Apply → Verify → Undo ← complete (MCP 0.22.0)
 → 21 Snapshot History             ← complete (MCP 0.23.0)
-→ Architecture + first sound      ← current checkpoint (not a phase)
-→ 22 Render + Mix Analysis
-→ 23 Mastering MVP
-→ 24–26 DSP Graph / JSFX / audio-reactive FX
-→ 27 Natural-language workflows
-→ 28 Reliability / Production OS 1.0
+→ Architecture + first sound      ← complete
+→ 22 Render + Mix Analysis        ← complete (MCP 0.25.0)
+→ 23 Mastering MVP                ← complete (MCP 0.26.0)
+→ 24 DSP Graph IR + Validation    ← complete (MCP 0.27.0)
+→ 25 JSFX Custom Effect Synthesis ← complete (MCP 0.28.0)
+→ 26 Audio-reactive generated FX  ← complete (MCP 0.29.0)
+→ 27 Natural-language workflows   ← complete (MCP 0.30.0)
+→ 28 Reliability / Production OS 1.0 ← complete (MCP 0.31.0)
 ```
 
 ```text
@@ -161,6 +163,8 @@ python tests/unit/test_apply_advice.py
 python tests/unit/test_versions.py
 python tests/unit/test_frontend_api.py
 python tests/unit/test_mcp.py
+python tests/unit/test_workflow.py
+python tests/unit/test_reliability.py
 python tests/unit/test_prototype_melody.py
 python tests/unit/test_hermes_profile.py
 python tests/unit/test_linux_deploy.py
@@ -180,6 +184,8 @@ python3 tests/unit/test_apply_advice.py
 python3 tests/unit/test_versions.py
 python3 tests/unit/test_frontend_api.py
 python3 tests/unit/test_mcp.py
+python3 tests/unit/test_workflow.py
+python3 tests/unit/test_reliability.py
 python3 tests/unit/test_prototype_melody.py
 python3 tests/unit/test_hermes_profile.py
 python3 tests/unit/test_linux_deploy.py
@@ -227,6 +233,13 @@ python tests/e2e/test_automation.py
 python tests/e2e/test_snapshot.py
 python tests/e2e/test_mcp.py
 python tests/e2e/test_prototype_melody.py
+python tests/e2e/test_mix_analysis.py
+python tests/e2e/test_mastering.py
+python tests/e2e/test_dsp_graph.py
+python tests/e2e/test_generated_fx.py
+python tests/e2e/test_reactive_fx.py
+python tests/e2e/test_workflow.py
+python tests/e2e/test_reliability.py
 ```
 
 Linux에서는 `python3`로 같은 명령을 실행한다.
@@ -247,6 +260,13 @@ python -m agent "Make this guitar more dreamy and washed out."
 python -m agent "Make this guitar dreamy and distant."
 python -m agent "Increase reverb into the chorus."
 python -m agent "Only use the effect in the bridge."
+python -m agent "Create a dark unstable tape delay."
+python -m agent "Increase instability."
+python -m agent "Whenever the kick hits, make the guitar temporarily darker."
+python -m agent "Darken the guitar briefly whenever the kick hits."
+python -m agent "Show me a plan to work this up."
+python -m agent "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."
+python -m agent "Check whether REAPER is connected."
 python -m agent "save this as A"
 python -m agent "I like A. Use that."
 ```
@@ -340,6 +360,13 @@ API 키 없이 `--mock`은 수락 문구에 대한 canned Production IR JSON을 
 66. 한 번의 `undo`가 그 오토메이션을 되돌린다
 67. 섹션 대상 `increase_reverb` / `only_in_section` / `rise_feedback`가 검사 가능한 엔벨로프를 만든다
 68. `"Increase reverb into the chorus."` → `IncreaseReverbIntoSection` → `apply_effect_automation`
+69. `compare_mix` verse vs chorus가 코러스가 최소 0.8 LU 더 크다고 측정한다
+70. `apply_master` streaming+dynamic이 마스터 버스에 ReaLimit를 넣고 before/after를 반환하며, 한 번의 `undo`가 되돌린다
+71. `validate_dsp_graph`가 Melting Echo 픽스처를 통과시키고, 알 수 없는 노드/무음 사이클/JSFX 필드는 `DSP_GRAPH_INVALID`로 거절하며 JSFX를 내지 않는다
+72. `"Create a dark unstable tape delay."` → `InsertGeneratedFX` → namespaced JSFX insert; Melt/Instability/Darkness/Feedback/Mix 매크로가 보이고, `"Increase instability."` → `SetEffectMacro`가 값을 올리며, 한 번의 `undo`가 FX를 되돌린다. LLM/Command 결과는 JSFX 소스를 포함하지 않는다
+73. `"Whenever the kick hits, make the guitar temporarily darker."` / `"Darken the guitar briefly whenever the kick hits."` → `InsertReactiveFX` → guitar에 generated JSFX, kick→guitar `destChannel` 2 사이드체인 센드. 한 번의 `undo`가 FX와 라우팅을 되돌린다. `sourceTrackId` 없으면 `VALIDATION_ERROR`. 결과는 JSFX 소스를 포함하지 않는다
+74. `"Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."` / `"Show me a plan to work this up."` → `plan_production_workflow`로 inspect, `apply_production_workflow`로 Apply. Verse(없으면) + source-fit drums/bass + dreamy distant guitar, snapshot verify. 소스 없으면 `NO_SOURCE`, 기타 없으면 `TRACK_NOT_FOUND`. 한 번의 `undo`가 writes를 되돌린다. 새 C++ 타입이 아니다. `"Make drums that fit this."` / `"Make this guitar dreamy and distant."` / `"create an 8-bar dream pop verse"`는 기존 matcher를 유지한다
+75. `"Check whether REAPER is connected."` / `"리퍼 연결 확인"` → `check_reaper`. 연결되면 version+latency, 끊기면 `connected: false` + `REAPER_DISCONNECTED` (세션을 꾸며내지 않음). `apply_master` / `restore_project_version` MCP write는 `confirm=true` 없이 변이하지 않고 `CONFIRM_REQUIRED`. `get_last_observation`이 마지막 tool/Command IR/verification/error/`latencyMs`를 반환. 한 user write = 한 undo. C++는 0.18.0 유지. 새 Command IR 타입이 아니다.
 
 프로토콜 스키마는 [docs/protocol.md](docs/protocol.md)에 있다.
 

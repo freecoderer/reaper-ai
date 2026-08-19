@@ -125,8 +125,19 @@ void handle_client(socket_t client) {
             validated.command.type == CommandType::GetProjectSnapshot ||
             validated.command.type == CommandType::GetSelectedContext ||
             validated.command.type == CommandType::GetSectionContext ||
-            validated.command.type == CommandType::RunReaScript) {
+            validated.command.type == CommandType::RunReaScript ||
+            validated.command.type == CommandType::InsertGeneratedFx ||
+            validated.command.type == CommandType::SetEffectMacro) {
           timeout_ms = kAnalyzeTimeoutMs;
+        }
+        if (validated.command.type == CommandType::AnalyzeMix) {
+          timeout_ms = kRenderTimeoutMs;
+        }
+        if (validated.command.type == CommandType::CompareMix) {
+          timeout_ms = kCompareMixTimeoutMs;
+        }
+        if (validated.command.type == CommandType::ApplyMaster) {
+          timeout_ms = kMasterTimeoutMs;
         }
         response = submit_and_wait(validated.command, std::chrono::milliseconds(timeout_ms));
       }

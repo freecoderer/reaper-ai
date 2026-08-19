@@ -184,6 +184,8 @@ bootstrap_plugin() {
   "$PYTHON" "$ROOT/tests/unit/test_versions.py"
   "$PYTHON" "$ROOT/tests/unit/test_frontend_api.py"
   "$PYTHON" "$ROOT/tests/unit/test_mcp.py"
+  "$PYTHON" "$ROOT/tests/unit/test_workflow.py"
+  "$PYTHON" "$ROOT/tests/unit/test_reliability.py"
   "$PYTHON" "$ROOT/tests/unit/test_prototype_melody.py"
   "$PYTHON" "$ROOT/tests/unit/test_hermes_profile.py"
   "$PYTHON" "$ROOT/tests/unit/test_linux_deploy.py"

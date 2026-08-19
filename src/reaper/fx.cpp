@@ -133,6 +133,13 @@ std::vector<FxInfo> list_track_fx_by_id(const std::string& track_id) {
   return list_track_fx(find_track_by_id(track_id));
 }
 
+std::vector<FxInfo> list_master_fx() {
+  if (!GetMasterTrack) {
+    return {};
+  }
+  return list_track_fx(GetMasterTrack(nullptr));
+}
+
 std::optional<FxInfo> find_track_fx(MediaTrack* track, const std::string& fx_id,
                                     const std::optional<int>& index) {
   if (!track) {

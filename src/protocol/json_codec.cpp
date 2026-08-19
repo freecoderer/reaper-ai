@@ -1,5 +1,6 @@
 #include "protocol/json_codec.h"
 
+#include <cctype>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -68,6 +69,30 @@ void parse_fx_slot(const json& params, FxSlotParams& slot) {
   slot.index = json_int_field(params, "index");
 }
 
+std::string json_lower(std::string value) {
+  for (char& c : value) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return value;
+}
+
+void parse_mix_target(const json& params, MixTargetParams& target) {
+  if (params.contains("scope") && params["scope"].is_string()) {
+    target.scope = json_lower(params["scope"].get<std::string>());
+  }
+  if (params.contains("sectionId") && params["sectionId"].is_string()) {
+    target.section_id = params["sectionId"].get<std::string>();
+  }
+  if (params.contains("sectionType") && params["sectionType"].is_string()) {
+    target.section_type = params["sectionType"].get<std::string>();
+  }
+  target.occurrence = json_int_field(params, "occurrence");
+  parse_time_spec(params, target.time);
+  if (params.contains("endSeconds") && params["endSeconds"].is_number()) {
+    target.end_seconds = params["endSeconds"].get<double>();
+  }
+}
+
 }  // namespace
 
 DecodeResult parse_command_object(const std::string& request_id, const json& command_json) {
@@ -103,10 +128,14 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
     case CommandType::GetProjectState:
     case CommandType::Undo:
     case CommandType::Redo:
-    case CommandType::Play:
     case CommandType::Stop:
     case CommandType::GetHistory:
     case CommandType::GetSelectedContext:
+      return DecodeResult{true, command, {}};
+    case CommandType::Play:
+      if (params.contains("startSeconds") && params["startSeconds"].is_number()) {
+        command.play.start_seconds = params["startSeconds"].get<double>();
+      }
       return DecodeResult{true, command, {}};
     case CommandType::CreateTrack:
       if (params.contains("name") && params["name"].is_string()) {
@@ -592,6 +621,77 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
       }
       if (params.contains("jobText") && params["jobText"].is_string()) {
         command.run_reascript.job_text = params["jobText"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::AnalyzeMix:
+      parse_mix_target(params, command.analyze_mix.target);
+      return DecodeResult{true, command, {}};
+    case CommandType::CompareMix:
+      if (params.contains("a") && params["a"].is_object()) {
+        parse_mix_target(params["a"], command.compare_mix.a);
+        command.compare_mix.has_a = true;
+      }
+      if (params.contains("b") && params["b"].is_object()) {
+        parse_mix_target(params["b"], command.compare_mix.b);
+        command.compare_mix.has_b = true;
+      }
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.compare_mix.intent = json_lower(params["intent"].get<std::string>());
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ApplyMaster:
+      parse_mix_target(params, command.apply_master.target);
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.apply_master.intent = json_lower(params["intent"].get<std::string>());
+      }
+      if (params.contains("keepDynamic") && params["keepDynamic"].is_boolean()) {
+        command.apply_master.keep_dynamic = params["keepDynamic"].get<bool>();
+      }
+      if (params.contains("dryRun") && params["dryRun"].is_boolean()) {
+        command.apply_master.dry_run = params["dryRun"].get<bool>();
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::ValidateDspGraph:
+      if (params.contains("graph") && params["graph"].is_object()) {
+        command.validate_dsp_graph.graph = params["graph"];
+      } else if (params.contains("nodes")) {
+        command.validate_dsp_graph.graph = params;
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::InsertGeneratedFx:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.insert_generated_fx.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("sourceTrackId") && params["sourceTrackId"].is_string()) {
+        command.insert_generated_fx.source_track_id = params["sourceTrackId"].get<std::string>();
+      }
+      if (params.contains("intent") && params["intent"].is_string()) {
+        command.insert_generated_fx.intent = json_lower(params["intent"].get<std::string>());
+      }
+      command.insert_generated_fx.index = json_int_field(params, "index");
+      if (params.contains("graph") && params["graph"].is_object()) {
+        command.insert_generated_fx.graph = params["graph"];
+      }
+      return DecodeResult{true, command, {}};
+    case CommandType::SetEffectMacro:
+      if (params.contains("trackId") && params["trackId"].is_string()) {
+        command.set_effect_macro.track_id = params["trackId"].get<std::string>();
+      }
+      if (params.contains("fxId") && params["fxId"].is_string()) {
+        command.set_effect_macro.fx_id = params["fxId"].get<std::string>();
+      }
+      command.set_effect_macro.index = json_int_field(params, "index");
+      if (params.contains("macro") && params["macro"].is_string()) {
+        command.set_effect_macro.macro = params["macro"].get<std::string>();
+      }
+      if (params.contains("value") && params["value"].is_number()) {
+        command.set_effect_macro.value = params["value"].get<double>();
+      }
+      if (params.contains("delta") && params["delta"].is_number()) {
+        command.set_effect_macro.delta = params["delta"].get<double>();
+      }
+      if (params.contains("amount") && params["amount"].is_number()) {
+        command.set_effect_macro.amount = params["amount"].get<double>();
       }
       return DecodeResult{true, command, {}};
   }

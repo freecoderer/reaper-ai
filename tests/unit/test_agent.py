@@ -32,7 +32,11 @@ def check(cond: bool, message: str, payload: object | None = None) -> None:
 def main() -> int:
     piano_state = {
         "tempo": 120.0,
-        "tracks": [{"id": "track_piano", "name": "Piano", "volume": 1.0, "items": []}],
+        "tracks": [
+            {"id": "track_piano", "name": "Piano", "volume": 1.0, "items": []},
+            {"id": "track_kick", "name": "Kick", "volume": 1.0, "items": []},
+            {"id": "track_guitar", "name": "Guitar", "volume": 1.0, "items": []},
+        ],
     }
     context = ConversationContext(last_track_id="track_piano")
 
@@ -297,10 +301,60 @@ def main() -> int:
         check(exc.code == "INVALID_PLAN", "shell rejection code")
 
     try:
-        parse_production_plan('{"intents":[{"type":"InsertGeneratedFX","source":"desc:1=gain"}]}')
-        fail("raw FX/DSP intents must be rejected")
+        parse_production_plan('{"intents":[{"type":"InsertGeneratedFX","jsfx":"desc:1=gain"}]}')
+        fail("raw FX/DSP source fields must be rejected")
     except UnsupportedIntent:
         pass
+
+    plan = match_mvp_utterance("Create a dark unstable tape delay.")
+    check(plan is not None, "dark tape delay matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "InsertGeneratedFX", "dark tape intent", plan.to_dict())
+    check(plan.intents[0].fields.get("intent") == "dark_tape_delay", "dark tape intent name", plan.to_dict())
+    commands = compile_plan(plan, context, piano_state)
+    check(commands[0]["type"] == "insert_generated_fx", "dark tape command", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_piano", "dark tape track", commands)
+    check(commands[0]["parameters"]["intent"] == "dark_tape_delay", "dark tape compiled intent", commands)
+
+    plan = match_mvp_utterance("Increase instability.")
+    check(plan is not None, "increase instability matcher")
+    assert plan is not None
+    check(plan.intents[0].type == "SetEffectMacro", "macro intent", plan.to_dict())
+    check(plan.intents[0].fields.get("macro") == "Instability", "macro name", plan.to_dict())
+    commands = compile_plan(plan, context, piano_state)
+    check(commands[0]["type"] == "set_effect_macro", "macro command", commands)
+    check(commands[0]["parameters"]["macro"] == "Instability", "macro compiled", commands)
+
+    for utterance in (
+        "Whenever the kick hits, make the guitar temporarily darker.",
+        "Darken the guitar briefly whenever the kick hits.",
+    ):
+        plan = match_mvp_utterance(utterance)
+        check(plan is not None, f"matcher missed kick darken: {utterance!r}")
+        assert plan is not None
+        check(plan.intents[0].type == "InsertReactiveFX", "kick darken intent", plan.to_dict())
+        check(plan.intents[0].fields.get("intent") == "darken_on_kick", "kick darken intent name", plan.to_dict())
+        check(plan.intents[0].fields.get("target") == "guitar", "kick darken target", plan.to_dict())
+        check(plan.intents[0].fields.get("source") == "kick", "kick darken source", plan.to_dict())
+        commands = compile_plan(plan, context, piano_state)
+        check(commands[0]["type"] == "insert_generated_fx", "kick darken command", commands)
+        check(commands[0]["parameters"]["trackId"] == "track_guitar", "kick darken guitar track", commands)
+        check(commands[0]["parameters"]["sourceTrackId"] == "track_kick", "kick darken source track", commands)
+        check(commands[0]["parameters"]["intent"] == "darken_on_kick", "kick darken compiled intent", commands)
+
+    check(match_mvp_utterance("Check whether REAPER is connected.") is None, "connectivity is not a Phase 7 matcher")
+    check(match_mvp_utterance("Work this up.") is None, "work this up is not a Phase 7 matcher")
+    check(
+        match_mvp_utterance(
+            "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."
+        )
+        is None,
+        "canonical workflow is not a Phase 7 matcher",
+    )
+    check(match_mvp_utterance("Show me a plan to work this up.") is None, "workflow inspect is not a Phase 7 matcher")
+    check(match_mvp_utterance("Make drums that fit this.") is not None, "drums-only still matches")
+    check(match_mvp_utterance("Make this guitar dreamy and distant.") is not None, "dreamy-distant still matches")
+    check(match_mvp_utterance("create an 8-bar dream pop verse") is not None, "dream-pop verse still matches")
 
     try:
         parse_production_plan('{"intents":[{"type":"create_track","name":"Piano"}]}')
@@ -567,6 +621,18 @@ def main() -> int:
         provider=provider,
     )
     check(planned.intents[0].type == "IncreaseReverbIntoSection", "mock LLM automation", planned.to_dict())
+
+    planned = plan_utterance(
+        "Whenever the kick hits, make the guitar temporarily darker.",
+        context,
+        piano_state,
+        provider=provider,
+    )
+    check(planned.intents[0].type == "InsertReactiveFX", "mock LLM kick darken", planned.to_dict())
+    commands = compile_plan(planned, context, piano_state)
+    check(commands[0]["type"] == "insert_generated_fx", "mock kick darken command", commands)
+    check(commands[0]["parameters"]["sourceTrackId"] == "track_kick", "mock kick darken source", commands)
+    check(commands[0]["parameters"]["trackId"] == "track_guitar", "mock kick darken target", commands)
 
     try:
         parse_production_plan('{"intents":[{"type":"SetTempo","bpm":0}]}')

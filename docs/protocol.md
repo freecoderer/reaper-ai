@@ -68,6 +68,8 @@ Result:
 }
 ```
 
+Command IR only. Agents must call MCP `check_reaper` (Phase 28), not a raw `ping` tool. If the extension is unreachable, `check_reaper` returns `connected: false` with `error.code` `REAPER_DISCONNECTED` and does not invent a project.
+
 ### `set_tempo`
 
 Parameters:
@@ -145,6 +147,12 @@ Result:
     "denominator": 4
   },
   "lengthSeconds": 8.0,
+  "master": {
+    "mute": false,
+    "volume": 1.0,
+    "peakL": 0.0,
+    "peakR": 0.0
+  },
   "transport": {
     "playing": false,
     "paused": false,
@@ -159,6 +167,8 @@ Result:
       "pan": 0.0,
       "mute": false,
       "solo": false,
+      "peakL": 0.0,
+      "peakR": 0.0,
       "items": [
         {
           "id": "item_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
@@ -721,7 +731,7 @@ Parameters:
 
 Missing target → `TRACK_NOT_FOUND` or `VALIDATION_ERROR`. One undo block restores the whole mix (`AI: Mix move backward`, …). Main-thread timeout is 20s.
 
-`get_project_state` tracks include `fx` (`id`, `index`, `name`, `ident`, `pluginId`, `type`, `vendor`, `enabled`), `sends` (`index`, `destTrackId`, `destName`, `volume`, `pan`, `mute`), and `automation` (`id`, `kind`, `fxId`, `paramIndex`, `paramName`, `points`) so mix, FX, and envelope results can be verified. Full parameter dumps use `get_fx_parameters`. Full envelopes for one slot use `get_automation`.
+`get_project_state` tracks include `fx` (`id`, `index`, `name`, `ident`, `pluginId`, `type`, `vendor`, `enabled`), `sends` (`index`, `destTrackId`, `destName`, `destChannel`, `volume`, `pan`, `mute`), and `automation` (`id`, `kind`, `fxId`, `paramIndex`, `paramName`, `points`) so mix, FX, and envelope results can be verified. Full parameter dumps use `get_fx_parameters`. Full envelopes for one slot use `get_automation`.
 
 Result includes `intent`, `trackId`, `volume`, `pan`, `actions`, `affectedIds`, and `busTrackId` when a reverb bus is used.
 
@@ -1125,7 +1135,13 @@ If REAPER has nothing to redo: `NOTHING_TO_REDO`.
 
 ### `play` / `stop`
 
-Parameters: none. These do not create an undo block.
+`stop` has no parameters. `play` may include:
+
+| field | type | rules |
+|---|---|---|
+| `startSeconds` | number | optional; seek the edit cursor here (0–86400) before `OnPlayButton` |
+
+These do not create an undo block.
 
 Result:
 
@@ -1133,11 +1149,12 @@ Result:
 {
   "playing": true,
   "paused": false,
-  "recording": false
+  "recording": false,
+  "startSeconds": 0.0
 }
 ```
 
-`play` calls REAPER's native play button (`OnPlayButton`), not a reimplemented transport.
+`startSeconds` is omitted from the result when the command did not request a seek. `play` calls REAPER's native play button (`OnPlayButton`), not a reimplemented transport. First-sound melody always seeks to 0 so playback is not silent from a late cursor.
 
 ### `run_reascript` (dogfooding checkpoint)
 
@@ -1153,6 +1170,113 @@ Parameters:
 Result includes `ran`, `ok`, `commandId`, `script`, `jobPath`, `resultPath`, `resultText`.
 
 This command exists so Linux MCP can deliver a job over TCP 19847 without sharing a filesystem with Windows REAPER. MIDI mutation itself is ReaScript, not C++.
+
+### `analyze_mix`
+
+Native master-mix render of a scope, then offline mix analysis. Does **not** mutate the RPP. Sidecar WAV files land under the REAPER resource folder `reaper-ai/renders/`. Failed or silent renders return an error, never `success: true`.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `scope` | string | optional; `entire` (default), `range`, `section`, or `selection`. Inferred from section/time fields if omitted |
+| `sectionId` | string | `section_...` when `scope` is `section` |
+| `sectionType` | string | intro / verse / pre_chorus / chorus / bridge / outro / custom |
+| `occurrence` | int | optional; `-1` last or `1–32` |
+| `startSeconds` / `start` | number / object | required for `range` |
+| `endSeconds` | number | optional range end; not combined with a length field |
+| `lengthSeconds` / `lengthBars` / `lengthBeats` / `lengthQn` | number | range length if `endSeconds` is omitted |
+
+Result includes nested `loudness` (integrated / short-term LUFS, LRA), `peak`, `dynamics`, `spectrum` (low/mid/high energy), `stereo`, plus `scope`, `startSeconds`, `endSeconds`, `renderPath`. Executor timeout is 120s.
+
+### `compare_mix`
+
+Renders two scopes and compares measurements. Canonical: chorus bigger than verse.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `a` | object | required; same fields as `analyze_mix` |
+| `b` | object | required; same fields as `analyze_mix` |
+| `intent` | string | optional; currently only `bigger` |
+
+Result includes `a` / `b` (also `before` / `after`), `delta`, `intentPassed`, `evidence`, `failures`. A successful comparison with `intentPassed: false` means the render was audible but the intent was not met. Silent/failed analysis is `SILENT_RENDER` / `RENDER_FAILED` / `AUDIO_READ_ERROR`. Executor timeout is 180s. Forbidden inside `execute_transaction`.
+
+This is measurement, not auto-mixing or mastering.
+
+### `apply_master`
+
+Render → analyze → deterministic master plan → execute on the **master track** (stock ReaLimit, optional ReaComp, optional master volume) → render again → verify. One undo restores the chain. Does not insert creative FX on mixer tracks.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `intent` | string | optional; `streaming` (default), `dynamic`, or `loud` |
+| `keepDynamic` | bool | optional; default true unless `intent` is `loud` |
+| `dryRun` | bool | optional; render + plan only, no master-chain mutation |
+| scope / section / range fields | | same as `analyze_mix`; default `entire` |
+
+Streaming+dynamic targets about **-14 LUFS** and **-1 dBTP** with a gain cap of 8 dB and no heavy compressor. `loud` aims nearer -9 LUFS with ReaComp. LUFS is the Phase 22 estimate, not a certified BS.1770 meter.
+
+Result includes `before` / `after` (same nested analysis as `analyze_mix`), `delta`, `intentPassed` / `verified`, `evidence`, `failures`, `plan` fields (`gainDb`, `targets`, `actions`), `masterFxBefore` / `masterFxAfter`, `undoLabel`. A successful execute with `intentPassed: false` means the chain was applied but the measured target was not met. Silent/failed first render is `SILENT_RENDER` / `RENDER_FAILED`. Missing ReaLimit is `PLUGIN_NOT_FOUND`. Executor timeout is 180s. Forbidden inside `execute_transaction`.
+
+Canonical utterance: “Master this for streaming but keep it dynamic.”
+
+### `validate_dsp_graph`
+
+Offline DSP Graph IR validation. Does not insert FX, does not compile JSFX, and never returns executable source.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `graph` | object | required; `effect_graph` / `dsp_graph` with `nodes`, `connections`, optional `macros` / `modulations` / `sidechains`. The graph object may also be sent as the whole `parameters` object if it contains `nodes`. Max 64KiB |
+
+Whitelist node types: `gain`, `pan`, `delay`, `feedback`, `lowpass`, `highpass`, `peaking`, `saturation`, `waveshape`, `clip`, `compressor`, `limiter`, `gate`, `lfo`, `envelope_follower`, `pitch_modulation`, `chorus`. Caps: 32 nodes, 64 connections, 16 macros, feedback ≤ 0.95, delay 0.1–2000 ms. Audio cycles require an explicit delay/feedback/chorus/pitch_modulation node. Fields `jsfx`, `eel`, `cpp`, `source`, `code`, and similar executable keys are rejected at parse.
+
+Result: `{ "ok": true, "emittedJsfx": false, "errors": [], "warnings": [], "nodeCount", "connectionCount", "cpuWeight", "graphId", "name" }`. Invalid graphs are `DSP_GRAPH_INVALID`. Default executor timeout (5s). Allowed inside `execute_transaction` (read-only). Compile/insert is `insert_generated_fx`.
+
+### `insert_generated_fx`
+
+Compile a validated DSP Graph IR to namespaced JSFX, write it under `{resource}/Effects/reaper_production_os/generated/<slug>.jsfx`, and insert it on a track. The LLM / client never sends JSFX, EEL, or C++. One undo restores the FX instance (the files may remain on disk). Sidechain graphs also create a send from `sourceTrackId` onto dest channels 3/4 (`I_DSTCHAN=2`) in the same undo.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `trackId` | string | required; `track_...` |
+| `intent` | string | optional; `dark_tape_delay` / `melting_echo` / `tape_delay` / `darken_on_kick` when `graph` is omitted |
+| `graph` | object | optional; same typed `effect_graph` as `validate_dsp_graph`. Max 64KiB |
+| `index` | int | optional; 0–512 insert slot |
+| `sourceTrackId` | string | optional `track_...`; **required** when the compiled graph has sidechains. Must differ from `trackId` |
+
+Either `graph` or a known `intent` is required. Missing `sourceTrackId` on a sidechain graph is `VALIDATION_ERROR`. Insert failure after a write deletes the generated files and returns `PLUGIN_NOT_FOUND`.
+
+Result includes `fxId`, `slug`, `sourceHash`, `emittedJsfx: true`, `macros`, `undoLabel`, and for sidechain graphs `reactive: true`, `sidechainCount`, `sourceTrackId`, `sendIndex`, `destChannel` (2). The JSON must not contain `desc:` or `@sample` source text. Executor timeout is 20s. Allowed inside `execute_transaction`. Undo label is `AI: Insert generated FX` or `AI: Insert reactive FX`.
+
+Canonical utterances: “Create a dark unstable tape delay.” / “Whenever the kick hits, make the guitar temporarily darker.” MCP `insert_reactive_fx` maps to this command.
+
+### `set_effect_macro`
+
+Set a generated-effect macro slider. One undo.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `trackId` | string | required; `track_...` |
+| `fxId` | string | optional; `fx_...`. If omitted, last matching generated FX on the track |
+| `index` | int | optional; 0–512 |
+| `macro` | string | required; 1–32 characters (e.g. `Instability`, `Melt`) |
+| `value` | number | optional; absolute slider value |
+| `delta` | number | optional; −1..1 fraction of the slider range |
+| `amount` | number | optional; 0.01–1.0 increase (default 0.15 when value/delta omitted) |
+
+Exactly one of `value` / `delta` / `amount` may be sent. If all are omitted, amount 0.15 is used. Missing FX/param is `FX_NOT_FOUND` / `PARAM_NOT_FOUND`. Executor timeout is 20s.
+
+Canonical utterance: “Increase instability.”
 
 ## Error codes
 
@@ -1179,9 +1303,12 @@ This command exists so Linux MCP can deliver a job over TCP 19847 without sharin
 | `AUDIO_READ_ERROR` | could not read PCM from an audio item |
 | `FILE_NOT_FOUND` | `create_audio_item` path does not exist |
 | `FX_NOT_FOUND` | `fxId` / FX `index` does not match a track FX |
-| `PLUGIN_NOT_FOUND` | `insert_fx` target is not installed / could not be added, or `apply_sound.plugin` matches nothing |
+| `PLUGIN_NOT_FOUND` | `insert_fx` / `insert_generated_fx` target is not installed / could not be added, or `apply_sound.plugin` matches nothing |
 | `CAPABILITY_NOT_FOUND` | `apply_sound` / `apply_effect_automation` found no installed plugin for the required capability |
 | `PARAM_NOT_FOUND` | FX parameter name or index does not exist, or no automatable role parameter was found |
+| `RENDER_FAILED` | native mix render did not produce a readable WAV |
+| `SILENT_RENDER` | rendered (or empty) mix has no audible signal |
+| `DSP_GRAPH_INVALID` | DSP Graph IR failed schema/safety validation or JSFX compile; no source is returned |
 
 ## Natural-language client (Phase 7–16)
 
@@ -1196,7 +1323,7 @@ utterance
 → verify
 ```
 
-The planner may emit only these Production IR types: `SetTempo`, `CreateTrack`, `CreateChordProgression`, `CreateAccompaniment`, `IncreaseSectionEnergy`, `DecreaseSectionEnergy`, `DuplicateWithVariation`, `AddLayer`, `RemoveLayer`, `AddTransition`, `MakeQuieter`, `BalanceTracks`, `AdjustEQ`, `CompressTrack`, `SetPan`, `CreateSend`, `SetReverb`, `ReduceMasking`, `MoveInstrumentBackward`, `MoveInstrumentForward`, `IncreaseClarity`, `MakeDreamier`, `MoveBackward`, `IncreaseReverb`, `IncreaseDistortion`, `CreateTelephoneEffect`, `CopyFxChain`, `IncreaseReverbIntoSection`, `RiseDelayFeedback`, `RestrictEffectToSection`, `Undo`, `Redo`. Unknown types, shell, C++, JSFX, and raw Command IR names are rejected before anything is sent.
+The planner may emit only these Production IR types: `SetTempo`, `CreateTrack`, `CreateChordProgression`, `CreateAccompaniment`, `IncreaseSectionEnergy`, `DecreaseSectionEnergy`, `DuplicateWithVariation`, `AddLayer`, `RemoveLayer`, `AddTransition`, `MakeQuieter`, `BalanceTracks`, `AdjustEQ`, `CompressTrack`, `SetPan`, `CreateSend`, `SetReverb`, `ReduceMasking`, `MoveInstrumentBackward`, `MoveInstrumentForward`, `IncreaseClarity`, `MakeDreamier`, `MoveBackward`, `IncreaseReverb`, `IncreaseDistortion`, `CreateTelephoneEffect`, `CopyFxChain`, `IncreaseReverbIntoSection`, `RiseDelayFeedback`, `RestrictEffectToSection`, `InsertGeneratedFX`, `SetEffectMacro`, `Undo`, `Redo`. Unknown types, shell, C++, JSFX, and raw Command IR names are rejected before anything is sent.
 
 Default CLI uses the deterministic matcher for the first conversation:
 
@@ -1228,12 +1355,19 @@ Default CLI uses the deterministic matcher for the first conversation:
 "Increase the reverb gradually during the last 4 bars before the chorus."
 "Make the delay feedback rise during the final two bars."
 "Only use the effect in the bridge."
+"Create a dark unstable tape delay."
+"Increase instability."
+"Whenever the kick hits, make the guitar temporarily darker."
+"Darken the guitar briefly whenever the kick hits."
+"Show me a plan to work this up."
+"Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."
+"Check whether REAPER is connected."
 "Undo that."
 ```
 
 `python -m agent --mock "..."` uses canned Production IR JSON (the same path a live LLM would take). Set `RPOS_LLM_API_KEY` (optional `RPOS_LLM_BASE_URL`, `RPOS_LLM_MODEL`) for an OpenAI-compatible provider. The LLM never talks to REAPER APIs.
 
-"Make it quieter" resolves `it` from conversational context (`lastTrackId`), then compiles to `set_track_volume`. Chord progressions use the last created track when one exists (default I–V–vi–IV). `"Make drums that fit this."` compiles to `create_accompaniment` with `roles: ["drums"]`. `"Add a simple bass that follows this but stays out of the way."` uses `roles: ["bass"]`. `"Give me drums and bass for this."` uses `roles: ["drums", "bass"]`. Accompaniment targets the last source item, or REAPER selection if context has no item. `"Make the second chorus bigger."` compiles to `transform_section` with `increase_energy` on chorus occurrence 2 and must not modify other sections. `"The guitar is too forward. Move it back slightly."` compiles to `apply_mix` with `move_backward` on the guitar track (volume + stock FX/send, not a vendor parameter table). `"Make this guitar more dreamy and washed out."` compiles to `apply_sound` with `make_dreamier` (capability-picked on-track FX). `"Make this guitar dreamy and distant."` is `MakeDreamier` + `MoveInstrumentBackward` in one undoable transaction. `"Add reverb to the guitar."` remains mix `SetReverb`; `"Increase reverb on the guitar."` is on-track `IncreaseReverb`. `"Increase reverb into the chorus."` compiles to `apply_effect_automation` with `increase_reverb` on the chorus range. `"Only use the effect in the bridge."` gates the effect to that section. Phrase-local FX ("the last word") is not implemented.
+"Make it quieter" resolves `it` from conversational context (`lastTrackId`), then compiles to `set_track_volume`. Chord progressions use the last created track when one exists (default I–V–vi–IV). `"Make drums that fit this."` compiles to `create_accompaniment` with `roles: ["drums"]`. `"Add a simple bass that follows this but stays out of the way."` uses `roles: ["bass"]`. `"Give me drums and bass for this."` uses `roles: ["drums", "bass"]`. Accompaniment targets the last source item, or REAPER selection if context has no item. `"Make the second chorus bigger."` compiles to `transform_section` with `increase_energy` on chorus occurrence 2 and must not modify other sections. `"The guitar is too forward. Move it back slightly."` compiles to `apply_mix` with `move_backward` on the guitar track (volume + stock FX/send, not a vendor parameter table). `"Make this guitar more dreamy and washed out."` compiles to `apply_sound` with `make_dreamier` (capability-picked on-track FX). `"Make this guitar dreamy and distant."` is `MakeDreamier` + `MoveInstrumentBackward` in one undoable transaction. `"Add reverb to the guitar."` remains mix `SetReverb`; `"Increase reverb on the guitar."` is on-track `IncreaseReverb`. `"Increase reverb into the chorus."` compiles to `apply_effect_automation` with `increase_reverb` on the chorus range. `"Only use the effect in the bridge."` gates the effect to that section. Phrase-local FX ("the last word") is not implemented. `"Create a dark unstable tape delay."` compiles to `insert_generated_fx` with intent `dark_tape_delay` (compiler-written JSFX, never LLM source). `"Increase instability."` compiles to `set_effect_macro`. `"Whenever the kick hits, make the guitar temporarily darker."` / `"Darken the guitar briefly whenever the kick hits."` compile to `insert_generated_fx` with intent `darken_on_kick` plus `sourceTrackId` (MCP `insert_reactive_fx`). `"Show me a plan to work this up."` inspects a named production workflow (MCP `plan_production_workflow`, read-only). `"Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."` applies that workflow as existing Command IR in one undo (MCP `apply_production_workflow`). Missing source is `NO_SOURCE`; missing guitar is `TRACK_NOT_FOUND`. This is not a new C++ command type. `"Make drums that fit this."` / `"Make this guitar dreamy and distant."` / `"create an 8-bar dream pop verse"` keep their existing compilers. `"Check whether REAPER is connected."` is MCP `check_reaper` (Command IR `ping` internally). If REAPER is down, `connected` is false with `REAPER_DISCONNECTED` — never invent a session. `ping` itself is not an MCP tool. `apply_master` / `restore_project_version` MCP writes require `confirm=true` (or `dryRun`). `get_last_observation` is process-local.
 
 ## Threading
 

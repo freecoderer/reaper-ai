@@ -1,0 +1,16 @@
+{
+  "type": "effect_graph",
+  "id": "graph_delay_cycle",
+  "name": "Delay Feedback Cycle",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 120, "feedback": 0.2 } },
+    { "id": "sat_1", "type": "saturation", "parameters": { "amount": 0.1 } }
+  ],
+  "connections": [
+    ["input", "delay_1"],
+    ["delay_1", "sat_1"],
+    ["sat_1", "delay_1"],
+    ["delay_1", "output"]
+  ]
+}

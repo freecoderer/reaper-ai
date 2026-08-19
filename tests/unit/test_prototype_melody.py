@@ -26,6 +26,8 @@ class FakeReaper:
         self.notes: list[dict] = []
         self.fx: list[dict] = []
         self.calls: list[str] = []
+        self.volume = 1.0
+        self.peak = 0.0
 
     def request(self, command_type: str, parameters: dict | None = None) -> dict:
         self.calls.append(command_type)
@@ -35,20 +37,32 @@ class FakeReaper:
         if command_type == "set_tempo":
             self.tempo = float(parameters.get("bpm") or 120)
             return {"success": True, "result": {"tempo": self.tempo}}
+        if command_type == "set_track_volume":
+            self.volume = float(parameters.get("volume") or 1.0)
+            return {"success": True, "result": {"volume": self.volume}}
         if command_type == "get_project_state":
             return {"success": True, "result": self._state()}
         if command_type == "get_midi_notes":
             return {"success": True, "result": {"notes": list(self.notes)}}
         if command_type == "play":
             self.playing = True
-            return {"success": True, "result": {"playing": True, "paused": False, "recording": False}}
+            self.peak = 0.25
+            return {
+                "success": True,
+                "result": {
+                    "playing": True,
+                    "paused": False,
+                    "recording": False,
+                    "startSeconds": parameters.get("startSeconds", 0),
+                },
+            }
         if command_type == "stop":
             self.playing = False
             return {"success": True, "result": {"playing": False, "paused": False, "recording": False}}
         if command_type == "run_reascript":
             return self._run_job(str(parameters.get("jobText") or ""))
         if command_type == "insert_fx":
-            self.fx = [{"id": "fx_1", "name": "ReaSynth", "ident": "reasynth"}]
+            self.fx = [{"id": "fx_1", "name": "ReaSynth", "ident": "reasynth", "enabled": True}]
             return {"success": True, "result": {"fxId": "fx_1", "name": "ReaSynth"}}
         if command_type == "get_installed_plugins":
             return {"success": True, "result": {"plugins": [{"pluginId": "plugin_1", "name": "ReaSynth", "ident": "reasynth"}]}}
@@ -94,7 +108,7 @@ class FakeReaper:
         self.track = track_name
         self.bars = bars
         if not self.fx:
-            self.fx = [{"id": "fx_1", "name": "ReaSynth", "ident": "reasynth"}]
+            self.fx = [{"id": "fx_1", "name": "ReaSynth", "ident": "reasynth", "enabled": True}]
         result_text = (
             f"ok=1\nerror=\ntrackName={track_name}\ninserted={inserted}\ndeleted={deleted}\n"
             "instrument=ReaSynth\ninstrumentReused=0\n"
@@ -113,6 +127,10 @@ class FakeReaper:
                 {
                     "id": "track_melody",
                     "name": self.track,
+                    "mute": False,
+                    "volume": self.volume,
+                    "peakL": self.peak if self.playing else 0.0,
+                    "peakR": self.peak if self.playing else 0.0,
                     "items": [
                         {
                             "id": "item_melody",
@@ -127,6 +145,12 @@ class FakeReaper:
         return {
             "tempo": tempo,
             "tracks": tracks,
+            "master": {
+                "mute": False,
+                "volume": 1.0,
+                "peakL": self.peak if self.playing else 0.0,
+                "peakR": self.peak if self.playing else 0.0,
+            },
             "transport": {"playing": self.playing, "paused": False, "recording": False},
         }
 
@@ -158,6 +182,10 @@ def main() -> int:
     check(match_prototype_utterance("Create an 8-bar dream pop melody.") is None, "dream pop stays on create_midi_part")
     funky_text = "Steve Lacy를 연상시키는 싱코페이션, 짧은 기타형 프레이즈, 펑키한 여백의 멜로디"
     check(match_prototype_utterance(funky_text) == "create", "funky matcher")
+    check(match_prototype_utterance("The guitar is too forward. Move it back slightly.") is None, "mix guitar is not prototype")
+    check(match_prototype_utterance("Make this guitar more dreamy and washed out.") is None, "sound guitar is not prototype")
+    check(match_prototype_utterance("Make this guitar dreamy and distant.") is None, "dreamy distant is not prototype")
+    check(match_prototype_utterance("Whenever the kick hits, make the guitar temporarily darker.") is None, "reactive guitar is not prototype")
     funky_req = parse_melody_request(funky_text)
     check(funky_req is not None and funky_req.style == "funky_guitar", "funky style", funky_req)
     funky_notes = generate_melody(key_pc=9, bars=8, style="funky_guitar")
@@ -212,7 +240,15 @@ def main() -> int:
     check(created.get("debug", {}).get("intent") == "melody.create", "router intent", created.get("debug"))
     check(created.get("debug", {}).get("mutation") == "reascript", "router uses lua", created.get("debug"))
     check(int(created.get("noteCount") or 0) >= 8, "fake reaper has notes", created)
+    cert = created.get("certification") or {}
+    check(cert.get("midiCreated") is True, "midiCreated", cert)
+    check(cert.get("instrumentAssigned") is True, "instrumentAssigned", cert)
+    check(cert.get("projectStateValid") is True, "projectStateValid", cert)
+    check(cert.get("cppVerificationPassed") is True, "cppVerificationPassed", cert)
+    check(cert.get("playbackStarted") is True, "playbackStarted", cert)
+    check(cert.get("audibleOutputConfirmed") is True, "audibleOutputConfirmed", cert)
     check(any(row == "run_reascript" for row in fake.calls), "invoked run_reascript", fake.calls)
+    check(any(row == "play" for row in fake.calls), "invoked play", fake.calls)
     check(abs(fake.tempo - 92.0) < 1e-6, "tempo set", fake.tempo)
     check(fake.playing, "played")
     simplified = run_capability(

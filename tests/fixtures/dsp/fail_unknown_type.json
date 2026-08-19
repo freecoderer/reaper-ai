@@ -1,0 +1,10 @@
+{
+  "type": "effect_graph",
+  "id": "graph_unknown",
+  "name": "Unknown Node",
+  "version": 1,
+  "nodes": [
+    { "id": "magic_1", "type": "quantum_reverb", "parameters": { "amount": 0.2 } }
+  ],
+  "connections": [["input", "magic_1"], ["magic_1", "output"]]
+}

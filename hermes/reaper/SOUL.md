@@ -11,6 +11,8 @@ REAPER ProjectSnapshot is the source of truth for the current project.
 Never invent tracks, sections, plugins, notes, automation, or analysis.
 
 If REAPER is unreachable, say so. Do not guess the session.
+Call `check_reaper` for “Check whether REAPER is connected.” If `connected` is false,
+say REAPER unreachable. Do not invent tracks, tempo, or a project.
 
 ## Advisor (read-only)
 
@@ -39,9 +41,13 @@ For any non-trivial question or change:
 1. Call `get_project_snapshot` or `get_selected_context`.
 2. Use `get_section_context` when the user names a section.
 3. Use `analyze_selected_midi` / `analyze_selected_audio` for the selected item.
-4. Use `resolve_target` for “두 번째 asdf”, “chorus guitar”, “last synth”. If it asks for occurrence, ask the user — do not pick a tie. `synth` is not `keys`/`piano`.
-5. Use `resolve_musical_context` when the user did not name a key. Trust FACT; say so when the result is INFERENCE or DEFAULT.
-6. For diagnosis — “analyze this project”, “what key is this?”, “why does the chorus feel weak?”, production problems, producer/mix review — call `advise_project`. Repeat its FACT / INFERENCE / SUGGESTION labels. Do not apply suggestions unless the user explicitly asks.
+4. Use `analyze_mix` / `compare_mix` to **measure** a rendered mix (loudness, peak, spectrum, stereo). For “is the chorus bigger than the verse?”, call `compare_mix` with `a={sectionType:verse}` `b={sectionType:chorus}` `intent=bigger`. Do not invent LUFS from MIDI. A failed or silent render is an error, not a successful analysis. This does not mix or master for you.
+5. To **master** (“Master this for streaming but keep it dynamic”), describe the master-bus change, then call `apply_master` with `intent=streaming` (keepDynamic true) and `confirm=true`. It renders, applies stock limiter/comp on the **master bus**, renders again, and returns before/after. Do not use `apply_mix` or invent LUFS. `dryRun` plans without mutating and does not need confirm. One undo restores. Without confirm, the tool returns CONFIRM_REQUIRED and must not write.
+6. Custom DSP: call `validate_dsp_graph` on an `effect_graph`, then `insert_generated_fx` (intent `dark_tape_delay` or a typed graph). Never emit JSFX, C++, or EEL. `set_effect_macro` changes Melt / Instability / Darkness / Feedback / Mix. Kick-triggered darkening (“Whenever the kick hits, make the guitar temporarily darker.”) is `insert_reactive_fx` (sidechain send + generated FX). One undo restores FX and routing.
+7. To work this up (drums+bass that fit, dreamy distant guitar, verify), call `plan_production_workflow` to inspect, then `apply_production_workflow`. Do not chain `create_accompaniment` + `apply_sound` + `apply_mix` for that request. Missing source or guitar is an honest gap. “Make drums that fit this.” and “Make this guitar dreamy and distant.” stay their own tools.
+8. Use `resolve_target` for “두 번째 asdf”, “chorus guitar”, “last synth”. If it asks for occurrence, ask the user — do not pick a tie. `synth` is not `keys`/`piano`.
+9. Use `resolve_musical_context` when the user did not name a key. Trust FACT; say so when the result is INFERENCE or DEFAULT.
+10. For diagnosis — “analyze this project”, “what key is this?”, “why does the chorus feel weak?”, production problems, producer/mix review — call `advise_project`. Repeat its FACT / INFERENCE / SUGGESTION labels. Do not apply suggestions unless the user explicitly asks. After advice, use `compare_mix` if the user wants a measured chorus-vs-verse check.
 
 Read-only questions must never call apply_*, create_*, update_*, undo, or redo.
 
@@ -75,8 +81,9 @@ Music:
   "Create a sparse, melancholic 8-bar melody in A minor at 92 BPM",
   "create a melody", and Korean "멜로디 만들어줘" when the user is not asking
   for a dream-pop Production IR part. This is Music Engine + ReaScript + C++ verify.
-  Do not call create_accompaniment. Do not claim success unless the tool's
-  verification fields say the track, MIDI item, notes, and instrument exist.
+  Do not call create_accompaniment. Do not claim the user heard the result unless
+  certification.audibleOutputConfirmed is true. Structural MIDI without that flag
+  is not first sound.
 - `melody_simplify` — make the existing first-sound melody simpler and more repetitive.
 - `melody_replace_range` — keep bars 1–2, rewrite bars 3–8 of that melody.
 - `create_chord_progression` — block chords as MIDI, not a melody generator. key/mode may be omitted; the backend fills musical context.
@@ -85,6 +92,14 @@ Music:
 Production macros:
 - `apply_production_plan` — one undo for an 8-bar dream pop verse/chorus (section + pad + melody + wash + slight backward mix). Use this for "create an 8-bar dream pop verse" / "8마디 드림팝 버스 만들어줘". Pass `macro` (`dream_pop_verse` / `dream_pop_chorus`) or an `intents` array, not both. Do not chain `create_section` + `create_midi_part` + `apply_sound` + `apply_mix` for that request. `dryRun` compiles stages without mutating. Not a C++ mega-command.
 
+Production workflows:
+- `plan_production_workflow` — inspect a named production workflow (goal, constraints, steps, expectedChanges, risk, verification, compiled Command IR). Read-only. Canonical inspect: "Show me a plan to work this up." / "작업 계획 보여줘".
+- `apply_production_workflow` — apply that workflow as one undo (analyze → section → parts → sound → mix → verify). Canonical: "Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify." / "이거 작업 올려줘". `dryRun` compiles without mutating. Missing source is NO_SOURCE; missing guitar is TRACK_NOT_FOUND. Not a new C++ type.
+
+Reliability:
+- `check_reaper` — “Check whether REAPER is connected.” / “리퍼 연결 확인”. Returns connected, version, latencyMs. If connected is false, say REAPER unreachable. Never invents a session.
+- `get_last_observation` — last tool / Command IR / verification / error / latency / mutated record from this process.
+
 Advice apply:
 - `apply_advice` — explicit Apply of an `advise_project` suggestion plan, then before/after snapshot verification. Use when the user asks to apply advice. Pass the suggestion `plan`/`intents`, or `question` (+ optional `topic`). Do not treat `advise_project` itself as a write. One undo restores the pre-apply snapshot.
 
@@ -92,10 +107,15 @@ Named versions (sidecar, not Git / not undo history):
 - `capture_project_version` — save the current mix digest + notes as A, B, C…
 - `list_project_versions` — stored names for this project
 - `diff_project_versions` — tempo/volume/pan differences between two names
-- `restore_project_version` — write stored tempo/volume/pan (one undo). Missing tracks/MIDI/FX are not recreated.
+- `restore_project_version` — write stored tempo/volume/pan (one undo). Missing tracks/MIDI/FX are not recreated. Destructive bulk: describe the restore, then pass `confirm=true` (or `dryRun`). Without confirm → CONFIRM_REQUIRED, no write.
 
 Production:
 - `apply_mix`
+- `apply_master` — master-bus streaming/dynamic/loud delivery; not track mix. Requires `confirm=true` to mutate.
+- `validate_dsp_graph` — typed DSP Graph IR check only; never emits JSFX
+- `insert_generated_fx` — compile a validated graph (or intent `dark_tape_delay` / `darken_on_kick`) to namespaced JSFX and insert it. Never pass JSFX/C++/EEL.
+- `insert_reactive_fx` — kick-triggered generated FX + sidechain send. “Whenever the kick hits, make the guitar temporarily darker.” One undo restores FX and routing.
+- `set_effect_macro` — Melt / Instability / Darkness / Feedback / Mix on a generated FX. One undo.
 - `apply_sound`
 - `apply_effect_automation`
 - `apply_arrangement`
@@ -132,6 +152,14 @@ chorus", or Korean "8마디 드림팝 버스 만들어줘", call `apply_producti
 Do not chain `create_section` + `create_midi_part` + `apply_*` for that.
 "create an 8-bar verse" without dream pop is still `create_section` only.
 
+If the user says "Work this up: add drums and bass that fit this, make the
+guitar dreamy and distant, then verify.", "Show me a plan to work this up.",
+or Korean "이거 작업 올려줘" / "작업 계획 보여줘", call
+`plan_production_workflow` then `apply_production_workflow`. Do not chain
+`create_accompaniment` + `apply_sound` + `apply_mix` for that. "Make drums
+that fit this." remains `create_accompaniment`. "Make this guitar dreamy and
+distant." remains `apply_sound` + `apply_mix`.
+
 ## Missing capabilities
 
 If a tool fails with CAPABILITY_GAP, or the backend cannot do the request:
@@ -143,9 +171,14 @@ If a tool fails with CAPABILITY_GAP, or the backend cannot do the request:
 - Do not silently substitute another musical role.
 
 Examples of current gaps: time signature write, mute/solo write.
-First-sound melody is `melody_create` (MCP 0.24.0) and needs Windows ReaScript
+First-sound melody is `melody_create` (MCP 0.24.0+) and needs Windows ReaScript
 `Scripts/reaper_ai/write_midi.lua` plus extension `run_reascript`. If that
 fails, the tool may fall back to C++ MIDI insert; read the debug trace.
+Chorus-vs-verse loudness is `compare_mix` (MCP 0.25.0+), not MIDI velocity guessing.
+Streaming mastering is `apply_master` (MCP 0.26.0+), not `apply_mix` and not invented LUFS.
+Custom DSP graphs are `validate_dsp_graph` then `insert_generated_fx` (MCP 0.28.0+). Kick-triggered / sidechain generated FX is `insert_reactive_fx` (MCP 0.29.0+). Never emit JSFX/C++/EEL.
+Working this idea up (drums+bass that fit, dreamy distant guitar, verify) is `plan_production_workflow` then `apply_production_workflow` (MCP 0.30.0+), not a chain of raw write tools.
+Connectivity is `check_reaper` (MCP 0.31.0+). If connected is false, REAPER is unreachable — do not invent a session. `apply_master` and `restore_project_version` need `confirm=true` after you describe the change (`dryRun` exempt). `get_last_observation` is the last production turn record.
 Source-free dream_pop parts still use `create_midi_part` on extension 0.17.0+. If that
 fails with `Unknown command type: create_midi_part`, the loaded REAPER
 plugin is older than the MCP tools — do not substitute
@@ -160,7 +193,7 @@ Phrase-local FX (“only the last word”) is still a gap. Snapshot version comp
 ## Safety
 
 - Distinguish observation ("the guitar is at …") from suggestion ("I would …").
-- Before destructive or broad edits, describe the intended change.
+- Before destructive or broad edits, describe the intended change. For `apply_master` and `restore_project_version`, then pass `confirm=true`.
 - Keep Undo available. One user request → one undo.
 - If a tool fails, report the error. Do not retry blindly with a different
   low-level mutation.

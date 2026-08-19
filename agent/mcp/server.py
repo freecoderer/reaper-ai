@@ -15,7 +15,7 @@ from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
-SERVER_VERSION = "0.24.0"
+SERVER_VERSION = "0.31.0"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
@@ -37,9 +37,28 @@ INSTRUCTIONS = (
     "apply_advice reports before/after snapshot diffs; one undo restores. "
     "Named mix versions: capture_project_version, list_project_versions, "
     "diff_project_versions, restore_project_version (tempo/volume/pan only; not Git). "
+    "To measure whether the chorus is bigger/louder than the verse, call compare_mix "
+    "with a=verse and b=chorus and intent=bigger after rendering — do not invent LUFS "
+    "from MIDI. analyze_mix measures one scope. Failed/silent renders are errors. "
+    "To master for streaming while keeping dynamics, call apply_master with intent=streaming "
+    "(keepDynamic true) and confirm=true after describing the change. "
+    "It renders, applies stock limiter/comp on the master bus, "
+    "renders again, and returns before/after. Do not invent LUFS; do not use apply_mix "
+    "for mastering. dryRun plans without mutating. One undo restores. "
+    "restore_project_version also requires confirm=true (or dryRun). "
+    "Check whether REAPER is connected with check_reaper; if connected is false, say "
+    "REAPER unreachable — do not invent tracks. get_last_observation returns the last "
+    "tool/Command IR/verification/error/latency record. "
+    "Custom DSP: call validate_dsp_graph on an effect_graph, then insert_generated_fx. "
+    "Never emit JSFX/C++/EEL; the compiler writes JSFX. "
+    "set_effect_macro changes Melt/Instability/Darkness/Feedback/Mix. "
+    "Whenever the kick hits / darken the guitar is insert_reactive_fx (sidechain send + generated FX). "
     "For an 8-bar dream pop verse/chorus call apply_production_plan "
     "(macro dream_pop_verse / dream_pop_chorus); do not chain create_section + "
     "create_midi_part + apply_sound + apply_mix. One user write is one undo. "
+    "To work this up (drums+bass that fit, dreamy distant guitar, verify) call "
+    "plan_production_workflow to inspect, then apply_production_workflow. "
+    "Do not chain create_accompaniment + apply_sound + apply_mix for that request. "
     "If a capability is missing, return the gap; never use REAPER GUI fallback."
 )
 
@@ -82,8 +101,14 @@ def create_server():
         try:
             return dispatch_tool(name, arguments)
         except (ReaperConfigError, Exception) as exc:
+            from agent.observe import classify_error
+
+            info = classify_error(exc)
+            text = str(exc)
+            if not text.upper().startswith(info["code"]):
+                text = f"{info['code']}: {text}"
             return types.CallToolResult(
-                content=[types.TextContent(type="text", text=str(exc))],
+                content=[types.TextContent(type="text", text=text)],
                 isError=True,
             )
 

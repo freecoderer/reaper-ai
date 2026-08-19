@@ -283,6 +283,54 @@ _CANNED: dict[str, str] = {
             ],
         }
     ),
+    "create a dark unstable tape delay": json.dumps(
+        {
+            "plan": "Create a dark unstable tape delay (generated JSFX).",
+            "intents": [{"type": "InsertGeneratedFX", "intent": "dark_tape_delay"}],
+        }
+    ),
+    "increase instability": json.dumps(
+        {
+            "plan": "Increase the Instability macro on the generated effect.",
+            "intents": [{"type": "SetEffectMacro", "macro": "Instability", "amount": 0.15}],
+        }
+    ),
+    "whenever the kick hits, make the guitar temporarily darker": json.dumps(
+        {
+            "plan": "Darken the guitar whenever the kick hits (generated sidechain FX).",
+            "intents": [
+                {
+                    "type": "InsertReactiveFX",
+                    "intent": "darken_on_kick",
+                    "target": "guitar",
+                    "source": "kick",
+                }
+            ],
+        }
+    ),
+    "darken the guitar briefly whenever the kick hits": json.dumps(
+        {
+            "plan": "Darken the guitar whenever the kick hits (generated sidechain FX).",
+            "intents": [
+                {
+                    "type": "InsertReactiveFX",
+                    "intent": "darken_on_kick",
+                    "target": "guitar",
+                    "source": "kick",
+                }
+            ],
+        }
+    ),
+    "work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify": json.dumps(
+        {
+            "plan": "Work this up: drums and bass that fit the source, dreamy distant guitar, then verify.",
+            "intents": [
+                {"type": "CreateAccompaniment", "roles": ["drums", "bass"], "target": "last_item"},
+                {"type": "MakeDreamier", "target": "guitar", "amount": 0.6},
+                {"type": "MoveInstrumentBackward", "target": "guitar", "amount": 0.6},
+            ],
+        }
+    ),
 }
 
 

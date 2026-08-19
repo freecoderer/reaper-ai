@@ -1,0 +1,43 @@
+{
+  "type": "effect_graph",
+  "id": "graph_melting_echo",
+  "name": "Melting Echo",
+  "version": 1,
+  "wetDry": 1.0,
+  "nodes": [
+    {
+      "id": "delay_1",
+      "type": "delay",
+      "parameters": { "timeMs": 320, "feedback": 0.45 }
+    },
+    {
+      "id": "pitch_mod_1",
+      "type": "pitch_modulation",
+      "parameters": { "depthCents": 15, "rateHz": 0.7 }
+    },
+    {
+      "id": "filter_1",
+      "type": "lowpass",
+      "parameters": { "cutoffHz": 4200 }
+    },
+    {
+      "id": "saturation_1",
+      "type": "saturation",
+      "parameters": { "amount": 0.25 }
+    }
+  ],
+  "connections": [
+    ["input", "delay_1"],
+    ["delay_1", "pitch_mod_1"],
+    ["pitch_mod_1", "filter_1"],
+    ["filter_1", "saturation_1"],
+    ["saturation_1", "output"]
+  ],
+  "macros": [
+    { "name": "Melt", "mapping": ["delay_1.feedback", "pitch_mod_1.depthCents"] },
+    { "name": "Instability", "mapping": ["pitch_mod_1.depthCents", "pitch_mod_1.rateHz"] },
+    { "name": "Darkness", "mapping": ["filter_1.cutoffHz"] },
+    { "name": "Feedback", "mapping": ["delay_1.feedback"] },
+    { "name": "Mix", "mapping": ["wetDry"] }
+  ]
+}

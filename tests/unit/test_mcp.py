@@ -38,8 +38,17 @@ def main() -> int:
     os.environ["REAPER_AI_VERSIONS_PATH"] = handle.name
     names = {tool["name"] for tool in all_tools()}
     check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
-    check(len(names) == 31, "exactly 31 tools", sorted(names))
-    check(SERVER_VERSION == "0.24.0", "MCP version", SERVER_VERSION)
+    check(len(names) == 42, "exactly 42 tools", sorted(names))
+    check(SERVER_VERSION == "0.31.0", "MCP version", SERVER_VERSION)
+    check("analyze_mix" in names and "compare_mix" in names, "phase 22 mix tools", sorted(names))
+    check("apply_master" in names, "phase 23 master tool", sorted(names))
+    check("validate_dsp_graph" in names, "phase 24 dsp graph tool", sorted(names))
+    check("insert_generated_fx" in names and "set_effect_macro" in names, "phase 25 generated fx tools", sorted(names))
+    check("insert_reactive_fx" in names, "phase 26 reactive fx tool", sorted(names))
+    check("plan_production_workflow" in names, "phase 27 inspect workflow tool", sorted(names))
+    check("apply_production_workflow" in names, "phase 27 apply workflow tool", sorted(names))
+    check("check_reaper" in names, "phase 28 connectivity tool", sorted(names))
+    check("get_last_observation" in names, "phase 28 observation tool", sorted(names))
     check("melody_create" in names and "melody_simplify" in names and "melody_replace_range" in names, "first-sound melody tools", sorted(names))
     check("advise_project" in names, "advisor tool", sorted(names))
     check("apply_production_plan" in names, "production macro tool", sorted(names))
@@ -67,6 +76,79 @@ def main() -> int:
 
     def fake_request(command_type: str, parameters: dict | None = None) -> dict:
         calls.append((command_type, parameters))
+        if command_type == "ping":
+            return {"success": True, "result": {"ok": True, "version": "0.18.0"}}
+        if command_type == "analyze_mix":
+            return {
+                "success": True,
+                "result": {
+                    "ok": True,
+                    "silent": False,
+                    "scope": (parameters or {}).get("scope") or "entire",
+                    "loudness": {"integratedLufs": -18.0},
+                },
+            }
+        if command_type == "compare_mix":
+            return {
+                "success": True,
+                "result": {
+                    "ok": True,
+                    "intent": (parameters or {}).get("intent") or "",
+                    "intentPassed": True,
+                    "delta": {"integratedLufs": 3.2},
+                    "evidence": ["B is louder than A"],
+                    "failures": [],
+                },
+            }
+        if command_type == "apply_master":
+            return {
+                "success": True,
+                "result": {
+                    "ok": True,
+                    "intent": (parameters or {}).get("intent") or "streaming",
+                    "executed": not bool((parameters or {}).get("dryRun")),
+                    "verified": True,
+                    "intentPassed": True,
+                    "before": {"loudness": {"integratedLufs": -22.0}},
+                    "after": {"loudness": {"integratedLufs": -14.2}},
+                },
+            }
+        if command_type == "validate_dsp_graph":
+            return {
+                "success": True,
+                "result": {
+                    "ok": True,
+                    "emittedJsfx": False,
+                    "nodeCount": 1,
+                    "errors": [],
+                    "warnings": [],
+                },
+            }
+        if command_type == "insert_generated_fx":
+            params = parameters or {}
+            result = {
+                "ok": True,
+                "emittedJsfx": True,
+                "trackId": params.get("trackId"),
+                "fxId": "fx_gen",
+                "sourceHash": "abc",
+                "macros": [{"name": "Instability", "value": 0.5}],
+            }
+            if params.get("sourceTrackId"):
+                result["sourceTrackId"] = params["sourceTrackId"]
+                result["reactive"] = True
+                result["sidechainCount"] = 1
+                result["destChannel"] = 2
+            return {"success": True, "result": result}
+        if command_type == "set_effect_macro":
+            return {
+                "success": True,
+                "result": {
+                    "macro": (parameters or {}).get("macro"),
+                    "value": 0.65,
+                    "trackId": (parameters or {}).get("trackId"),
+                },
+            }
         if command_type == "get_project_snapshot":
             return {
                 "success": True,
@@ -78,10 +160,19 @@ def main() -> int:
                         {"id": "track_b", "name": "asdf", "index": 1, "volume": 1.0, "items": []},
                         {"id": "track_s", "name": "Lead Synth", "index": 2, "volume": 1.0, "items": []},
                         {"id": "track_p", "name": "Piano", "index": 3, "volume": 1.0, "items": []},
+                        {"id": "track_k", "name": "Kick", "index": 4, "volume": 1.0, "items": []},
+                        {
+                            "id": "track_g",
+                            "name": "Guitar",
+                            "index": 5,
+                            "volume": 1.0,
+                            "items": [{"id": "item_g", "kind": "midi", "noteCount": 4, "notes": [{"pitch": 60}]}],
+                        },
                     ],
                     "sections": [],
                     "analysis": {
                         "sourceKind": "midi",
+                        "itemId": "item_g",
                         "harmony": {
                             "key": {"root": "A", "mode": "minor", "confidence": 1.0},
                             "chords": [{"symbol": "Am"}],
@@ -336,6 +427,209 @@ def main() -> int:
 
     arranged = call_write("apply_arrangement", {"transform": "increase_energy", "sectionType": "chorus"}, fake_request)
     check(arranged["transform"] == "increase_energy", "arrangement maps to transform_section", arranged)
+
+    mix = call_read("analyze_mix", {"scope": "section", "sectionType": "chorus"}, fake_request)
+    check(mix.get("ok") is True, "analyze_mix maps", mix)
+    mix_call = next(row for row in calls if row[0] == "analyze_mix")
+    check((mix_call[1] or {}).get("sectionType") == "chorus", "analyze_mix sectionType", mix_call)
+
+    compared = call_read(
+        "compare_mix",
+        {"a": {"sectionType": "verse"}, "b": {"sectionType": "chorus"}, "intent": "bigger"},
+        fake_request,
+    )
+    check(compared.get("intentPassed") is True, "compare_mix maps", compared)
+    cmp_call = next(row for row in calls if row[0] == "compare_mix")
+    check((cmp_call[1] or {}).get("intent") == "bigger", "compare_mix intent", cmp_call)
+    check(((cmp_call[1] or {}).get("a") or {}).get("sectionType") == "verse", "compare_mix a", cmp_call)
+
+    before_master = len(calls)
+    try:
+        call_write(
+            "apply_master",
+            {"intent": "streaming", "keepDynamic": True, "scope": "entire"},
+            fake_request,
+        )
+        fail("apply_master without confirm must fail")
+    except RuntimeError as exc:
+        check("CONFIRM_REQUIRED" in str(exc), "apply_master confirm prefix", str(exc))
+    check(len(calls) == before_master, "apply_master without confirm does not write", calls[before_master:])
+
+    dry_master = call_write(
+        "apply_master",
+        {"intent": "streaming", "keepDynamic": True, "scope": "entire", "dryRun": True},
+        fake_request,
+    )
+    check(dry_master.get("ok") is True, "apply_master dryRun without confirm", dry_master)
+    check(dry_master.get("executed") is False, "apply_master dryRun not executed", dry_master)
+
+    mastered = call_write(
+        "apply_master",
+        {"intent": "streaming", "keepDynamic": True, "scope": "entire", "confirm": True},
+        fake_request,
+    )
+    check(mastered.get("intentPassed") is True, "apply_master maps", mastered)
+    master_call = next(row for row in calls if row[0] == "apply_master")
+    check((master_call[1] or {}).get("intent") == "streaming", "apply_master intent", master_call)
+    check((master_call[1] or {}).get("keepDynamic") is True, "apply_master keepDynamic", master_call)
+
+    graph = {
+        "type": "effect_graph",
+        "name": "Gain",
+        "version": 1,
+        "nodes": [{"id": "gain_1", "type": "gain", "parameters": {"gainDb": 0}}],
+        "connections": [["input", "gain_1"], ["gain_1", "output"]],
+    }
+    validated = call_read("validate_dsp_graph", {"graph": graph}, fake_request)
+    check(validated.get("ok") is True, "validate_dsp_graph maps", validated)
+    check(validated.get("emittedJsfx") is False, "validate_dsp_graph never emits JSFX", validated)
+    dsp_call = next(row for row in calls if row[0] == "validate_dsp_graph")
+    check(((dsp_call[1] or {}).get("graph") or {}).get("name") == "Gain", "validate_dsp_graph graph", dsp_call)
+
+    generated = call_write("insert_generated_fx", {"intent": "dark_tape_delay"}, fake_request)
+    check(generated.get("emittedJsfx") is True, "insert_generated_fx maps", generated)
+    gen_call = next(row for row in calls if row[0] == "insert_generated_fx")
+    check((gen_call[1] or {}).get("intent") == "dark_tape_delay", "insert_generated_fx intent", gen_call)
+    check(str((gen_call[1] or {}).get("trackId") or "").startswith("track_"), "insert_generated_fx track", gen_call)
+
+    reactive = call_write("insert_reactive_fx", {"target": "guitar", "source": "kick"}, fake_request)
+    check(reactive.get("sourceTrackId") == "track_k", "insert_reactive_fx maps source", reactive)
+    check(reactive.get("reactive") is True, "insert_reactive_fx reactive flag", reactive)
+    react_call = next(
+        row
+        for row in reversed(calls)
+        if row[0] == "insert_generated_fx" and (row[1] or {}).get("sourceTrackId")
+    )
+    check((react_call[1] or {}).get("intent") == "darken_on_kick", "insert_reactive_fx intent", react_call)
+    check((react_call[1] or {}).get("trackId") == "track_g", "insert_reactive_fx guitar", react_call)
+    check((react_call[1] or {}).get("sourceTrackId") == "track_k", "insert_reactive_fx kick", react_call)
+    check("@sample" not in json.dumps(reactive) and "desc:" not in json.dumps(reactive), "reactive result has no JSFX", reactive)
+
+    sourced = call_write(
+        "insert_generated_fx",
+        {"intent": "darken_on_kick", "target": "guitar", "source": "kick"},
+        fake_request,
+    )
+    check(sourced.get("sourceTrackId") == "track_k", "insert_generated_fx echoes sourceTrackId", sourced)
+
+    macroed = call_write("set_effect_macro", {"macro": "Instability", "amount": 0.15}, fake_request)
+    check(macroed.get("macro") == "Instability", "set_effect_macro maps", macroed)
+    macro_call = next(row for row in calls if row[0] == "set_effect_macro")
+    check((macro_call[1] or {}).get("macro") == "Instability", "set_effect_macro macro", macro_call)
+
+    try:
+        call_write(
+            "apply_production_workflow",
+            {
+                "workflow": "work_this_up",
+                "intents": [{"type": "MakeQuieter", "target": "guitar", "factor": 0.5}],
+            },
+            fake_request,
+        )
+        fail("workflow and intents together must fail")
+    except RuntimeError as exc:
+        check("not both" in str(exc).lower(), "workflow xor", str(exc))
+
+    calls.clear()
+    planned = call_read("plan_production_workflow", {}, fake_request)
+    check(planned.get("workflow") == "work_this_up", "plan named workflow", planned)
+    check(planned.get("ready") is True, "plan ready with guitar+midi", planned)
+    check(planned.get("applied") is False and planned.get("readOnly") is True, "plan is inspect-only", planned)
+    check(planned.get("mutated") is False, "plan does not mutate", planned)
+    check(planned.get("goal") and planned.get("steps") and planned.get("risk"), "plan envelope", planned)
+    plan_types = [row[0] for row in calls]
+    check(plan_types == ["get_project_snapshot"], "plan only snapshots", calls)
+    cmd_types = [row.get("type") for row in planned.get("commands") or []]
+    check("create_section" in cmd_types, "plan compiles verse", cmd_types)
+    check("create_accompaniment" in cmd_types, "plan compiles drums/bass", cmd_types)
+    check("apply_sound" in cmd_types and "apply_mix" in cmd_types, "plan compiles sound/mix", cmd_types)
+
+    calls.clear()
+    wf_dry = call_write("apply_production_workflow", {"dryRun": True}, fake_request)
+    check(wf_dry.get("applied") is False, "workflow dryRun not applied", wf_dry)
+    check(wf_dry.get("readOnly") is True, "workflow dryRun readOnly", wf_dry)
+    dry_types = [row[0] for row in calls]
+    check(dry_types == ["get_project_snapshot"], "workflow dryRun only snapshots", calls)
+
+    calls.clear()
+    wf_apply = call_write("apply_production_workflow", {}, fake_request)
+    check(wf_apply.get("applied") is True, "workflow applied", wf_apply)
+    check(isinstance(wf_apply.get("verification"), dict), "workflow verification", wf_apply)
+    applied_types = [row[0] for row in calls]
+    check(applied_types[0] == "get_project_snapshot", "workflow reads before", applied_types)
+    check("execute_transaction" in applied_types, "workflow uses one transaction", applied_types)
+    check(applied_types[-1] == "get_project_snapshot", "workflow reads after", applied_types)
+
+    empty_calls: list[tuple[str, dict | None]] = []
+
+    def empty_request(command_type: str, parameters: dict | None = None) -> dict:
+        empty_calls.append((command_type, parameters))
+        if command_type == "get_project_snapshot":
+            return {
+                "success": True,
+                "result": {
+                    "kind": "ProjectSnapshot",
+                    "readOnly": True,
+                    "tracks": [],
+                    "sections": [],
+                    "analysis": {},
+                },
+            }
+        return {"success": True, "result": {}}
+
+    gap_plan = call_read("plan_production_workflow", {}, empty_request)
+    check(gap_plan.get("ready") is False, "inspect unready still returns a plan", gap_plan)
+    check(gap_plan.get("mutated") is False, "inspect unready does not mutate", gap_plan)
+    check("NO_SOURCE" in (gap_plan.get("gaps") or []) and "TRACK_NOT_FOUND" in (gap_plan.get("gaps") or []), "inspect gaps", gap_plan)
+    check(all(row[0] != "execute_transaction" for row in empty_calls), "inspect unready does not execute", empty_calls)
+
+    empty_calls.clear()
+    try:
+        call_write("apply_production_workflow", {}, empty_request)
+        fail("unready apply must fail")
+    except RuntimeError as exc:
+        check("NO_SOURCE" in str(exc) or "not ready" in str(exc).lower(), "unready apply honest gap", str(exc))
+    check(all(row[0] != "execute_transaction" for row in empty_calls), "unready apply does not execute", empty_calls)
+
+    ping_calls: list[str] = []
+
+    def ping_only(command_type: str, parameters: dict | None = None) -> dict:
+        ping_calls.append(command_type)
+        if command_type == "ping":
+            return {"success": True, "result": {"ok": True, "version": "0.18.0"}}
+        fail(f"check_reaper must only ping, got {command_type}")
+        return {"success": False, "error": {"message": command_type}}
+
+    status = call_read("check_reaper", {}, ping_only)
+    check(status.get("connected") is True, "check_reaper connected", status)
+    check(status.get("version") == "0.18.0", "check_reaper version", status)
+    check(status.get("readOnly") is True and status.get("mutated") is False, "check_reaper read-only", status)
+    check(ping_calls == ["ping"], "check_reaper only pings", ping_calls)
+
+    def refuse(_command_type: str, _parameters: dict | None = None) -> dict:
+        raise ConnectionRefusedError("simulated down")
+
+    down = call_read("check_reaper", {}, refuse)
+    check(down.get("connected") is False, "disconnected is honest", down)
+    check((down.get("error") or {}).get("code") == "REAPER_DISCONNECTED", "disconnect code", down)
+    check(down.get("mutated") is False, "disconnect does not mutate", down)
+
+    before_restore = len(calls)
+    try:
+        call_write("restore_project_version", {"version": "A"}, fake_request)
+        fail("restore_project_version without confirm must fail")
+    except RuntimeError as exc:
+        check("CONFIRM_REQUIRED" in str(exc), "restore confirm prefix", str(exc))
+    check(len(calls) == before_restore, "restore without confirm does not write", calls[before_restore:])
+
+    created_obs = call_write("create_track", {"name": "Obs Track"}, fake_request)
+    check(created_obs.get("name") == "Obs Track", "create_track for observation", created_obs)
+    observed = call_read("get_last_observation", {}, fake_request)
+    row = observed.get("observation") or {}
+    check(row.get("tool") == "create_track", "last observation tool", row)
+    check(isinstance(row.get("latencyMs"), (int, float)), "last observation latency", row)
+    check(row.get("mutated") is True, "create_track observation mutated", row)
+    check(observed.get("readOnly") is True, "get_last_observation is read-only", observed)
 
     undone = call_write("undo", {}, fake_request)
     check("label" in undone, "undo result", undone)

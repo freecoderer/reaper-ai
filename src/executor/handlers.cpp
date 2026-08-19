@@ -1,5 +1,6 @@
 #include "executor/handlers.h"
 
+#include "analysis/mix.h"
 #include "commands/refs.h"
 #include "commands/section_type.h"
 #include "commands/validator.h"
@@ -10,6 +11,9 @@
 #include "production/arrangement.h"
 #include "production/midi_part.h"
 #include "production/mixing.h"
+#include "production/mastering.h"
+#include "dsp/graph.h"
+#include "dsp/jsfx.h"
 #include "production/sound_design.h"
 #include "production/automation.h"
 #include "protocol/json_codec.h"
@@ -21,6 +25,7 @@
 #include "reaper/markers.h"
 #include "reaper/midi.h"
 #include "reaper/project.h"
+#include "reaper/render.h"
 #include "reaper/sections.h"
 #include "reaper/sends.h"
 #include "reaper/undo.h"
@@ -43,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <system_error>
 #include <map>
 #include <optional>
 #include <string>
@@ -387,13 +393,17 @@ Response handle_run_reascript(const Command& command) {
 }
 
 Response handle_play(const Command& command) {
-  transport_play();
+  transport_play(command.play.start_seconds);
   const TransportInfo transport = inspect_transport();
-  return make_ok(command.request_id, {
+  nlohmann::json result = {
       {"playing", transport.playing},
       {"paused", transport.paused},
       {"recording", transport.recording},
-  });
+  };
+  if (command.play.start_seconds.has_value()) {
+    result["startSeconds"] = *command.play.start_seconds;
+  }
+  return make_ok(command.request_id, result);
 }
 
 Response handle_stop(const Command& command) {
@@ -2934,6 +2944,673 @@ Response handle_apply_effect_automation(const Command& command) {
   return make_ok(command.request_id, std::move(result));
 }
 
+void fill_mix_scope(MixTargetParams* target) {
+  if (!target || !target->scope.empty()) {
+    return;
+  }
+  if (!target->section_id.empty() || !target->section_type.empty()) {
+    target->scope = "section";
+  } else if (target->end_seconds.has_value() || target->time.start.bar.has_value() ||
+             target->time.start_seconds.has_value() || target->time.length_seconds.has_value() ||
+             target->time.length_beats.has_value() || target->time.length_qn.has_value() ||
+             target->time.length_bars.has_value()) {
+    target->scope = "range";
+  } else {
+    target->scope = "entire";
+  }
+}
+
+struct MixScopeRange {
+  std::string scope;
+  double start_seconds = 0.0;
+  double end_seconds = 0.0;
+  std::string section_id;
+};
+
+std::optional<Response> resolve_mix_scope(const Command& command, MixTargetParams target, MixScopeRange* out) {
+  fill_mix_scope(&target);
+  MixScopeRange range;
+  range.scope = target.scope;
+  if (target.scope == "entire") {
+    range.start_seconds = 0.0;
+    range.end_seconds = project_length_seconds();
+    if (range.end_seconds <= range.start_seconds + 0.05) {
+      return make_error(command.request_id, kErrorSilentRender, "Project has no length to render.");
+    }
+  } else if (target.scope == "selection") {
+    if (!GetSet_LoopTimeRange2) {
+      return make_error(command.request_id, kErrorReaperApi, "GetSet_LoopTimeRange2 is unavailable.");
+    }
+    double start = 0.0;
+    double end = 0.0;
+    GetSet_LoopTimeRange2(nullptr, false, false, &start, &end, false);
+    if (end <= start + 0.05) {
+      return make_error(command.request_id, kErrorValidation, "Time selection is empty.");
+    }
+    range.start_seconds = start;
+    range.end_seconds = end;
+  } else if (target.scope == "section") {
+    TransformSectionParams lookup;
+    lookup.section_id = target.section_id;
+    lookup.section_type = target.section_type;
+    lookup.occurrence = target.occurrence;
+    auto section = resolve_transform_section(lookup);
+    if (!section) {
+      return make_error(command.request_id, kErrorSectionNotFound, "Section does not exist.");
+    }
+    range.section_id = section->id;
+    range.start_seconds = section->start_seconds;
+    range.end_seconds = section->end_seconds;
+    if (range.end_seconds <= range.start_seconds + 0.05) {
+      return make_error(command.request_id, kErrorValidation, "Section has no length to render.");
+    }
+  } else if (target.scope == "range") {
+    TimeSpec spec = target.time;
+    if (target.end_seconds.has_value()) {
+      double start = 0.0;
+      if (spec.start_seconds.has_value()) {
+        start = *spec.start_seconds;
+      } else if (spec.start.bar.has_value()) {
+        MusicalPosition pos;
+        pos.bar = *spec.start.bar;
+        pos.beat = spec.start.beat.value_or(1);
+        pos.tick = spec.start.tick.value_or(0);
+        start = project_musical_to_seconds(pos);
+      } else {
+        return make_error(command.request_id, kErrorValidation, "Range mix target is missing a start.");
+      }
+      spec.start_seconds = start;
+      spec.start = {};
+      spec.length_seconds = *target.end_seconds - start;
+      spec.length_beats.reset();
+      spec.length_qn.reset();
+      spec.length_bars.reset();
+    }
+    auto resolved = resolve_time_range(spec);
+    if (!resolved) {
+      return make_error(command.request_id, kErrorValidation, "Could not resolve mix time range.");
+    }
+    range.start_seconds = resolved->start_seconds;
+    range.end_seconds = resolved->start_seconds + resolved->length_seconds;
+    if (range.end_seconds <= range.start_seconds + 0.05) {
+      return make_error(command.request_id, kErrorValidation, "Mix time range is empty.");
+    }
+  } else {
+    return make_error(command.request_id, kErrorValidation, "Unknown mix scope.");
+  }
+  *out = range;
+  return std::nullopt;
+}
+
+Response analysis_from_render(const Command& command, const MixScopeRange& range) {
+  std::string error;
+  auto path = render_master_range(range.start_seconds, range.end_seconds, &error);
+  if (!path) {
+    const char* code = (error.find("silent") != std::string::npos || error.find("empty") != std::string::npos)
+                           ? kErrorSilentRender
+                           : kErrorRenderFailed;
+    return make_error(command.request_id, code, error.empty() ? "Native render failed." : error);
+  }
+  MixAnalysis analysis = analyze_wav_file(*path);
+  if (!analysis.ok) {
+    if (analysis.silent) {
+      return make_error(command.request_id, kErrorSilentRender,
+                        analysis.error.empty() ? "Render is silent." : analysis.error);
+    }
+    return make_error(command.request_id, kErrorAudioRead,
+                      analysis.error.empty() ? "Could not analyze rendered WAV." : analysis.error);
+  }
+  nlohmann::json result = mix_analysis_json(analysis);
+  result["scope"] = range.scope;
+  result["startSeconds"] = range.start_seconds;
+  result["endSeconds"] = range.end_seconds;
+  result["renderPath"] = *path;
+  if (!range.section_id.empty()) {
+    result["sectionId"] = range.section_id;
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_analyze_mix(const Command& command) {
+  MixScopeRange range;
+  if (auto error = resolve_mix_scope(command, command.analyze_mix.target, &range)) {
+    return *error;
+  }
+  return analysis_from_render(command, range);
+}
+
+Response handle_compare_mix(const Command& command) {
+  MixScopeRange a_range;
+  MixScopeRange b_range;
+  if (auto error = resolve_mix_scope(command, command.compare_mix.a, &a_range)) {
+    return *error;
+  }
+  if (auto error = resolve_mix_scope(command, command.compare_mix.b, &b_range)) {
+    return *error;
+  }
+  const Response a_response = analysis_from_render(command, a_range);
+  if (!a_response.success) {
+    return a_response;
+  }
+  const Response b_response = analysis_from_render(command, b_range);
+  if (!b_response.success) {
+    return b_response;
+  }
+  const MixAnalysis a = analyze_wav_file(a_response.result.value("renderPath", std::string()));
+  const MixAnalysis b = analyze_wav_file(b_response.result.value("renderPath", std::string()));
+  MixComparison comparison = compare_mix_analysis(a, b, command.compare_mix.intent);
+  if (!comparison.ok) {
+    if (a.silent || b.silent) {
+      return make_error(command.request_id, kErrorSilentRender,
+                        comparison.error.empty() ? "A or B render is silent." : comparison.error);
+    }
+    return make_error(command.request_id, kErrorAudioRead,
+                      comparison.error.empty() ? "Mix comparison failed." : comparison.error);
+  }
+  nlohmann::json result = mix_comparison_json(comparison);
+  result["a"] = a_response.result;
+  result["b"] = b_response.result;
+  result["before"] = a_response.result;
+  result["after"] = b_response.result;
+  result["aScope"] = a_range.scope;
+  result["bScope"] = b_range.scope;
+  result["aStartSeconds"] = a_range.start_seconds;
+  result["aEndSeconds"] = a_range.end_seconds;
+  result["bStartSeconds"] = b_range.start_seconds;
+  result["bEndSeconds"] = b_range.end_seconds;
+  return make_ok(command.request_id, std::move(result));
+}
+
+nlohmann::json master_fx_list_json() {
+  nlohmann::json fx = nlohmann::json::array();
+  for (const FxInfo& item : list_master_fx()) {
+    fx.push_back(fx_json(item));
+  }
+  return fx;
+}
+
+bool set_master_fx_param_fallback(MediaTrack* track, int fx_index, const std::string& needle, double value) {
+  if (set_track_fx_param_by_name(track, fx_index, needle, value)) {
+    return true;
+  }
+  if (needle == "ceiling") {
+    return set_track_fx_param_by_name(track, fx_index, "output", value) ||
+           set_track_fx_param_by_name(track, fx_index, "limit", value);
+  }
+  return false;
+}
+
+Response handle_apply_master(const Command& command) {
+  const ApplyMasterParams& params = command.apply_master;
+  auto intent = master_intent_from_name(params.intent);
+  if (!intent) {
+    return make_error(command.request_id, kErrorValidation, "Unknown master intent.");
+  }
+  if (!GetMasterTrack) {
+    return make_error(command.request_id, kErrorReaperApi, "GetMasterTrack is unavailable.");
+  }
+  MediaTrack* master = GetMasterTrack(nullptr);
+  if (!master) {
+    return make_error(command.request_id, kErrorReaperApi, "Master track is unavailable.");
+  }
+
+  MixScopeRange range;
+  if (auto error = resolve_mix_scope(command, params.target, &range)) {
+    return *error;
+  }
+  const Response before_response = analysis_from_render(command, range);
+  if (!before_response.success) {
+    return before_response;
+  }
+  const MixAnalysis before = analyze_wav_file(before_response.result.value("renderPath", std::string()));
+  if (!before.ok) {
+    if (before.silent) {
+      return make_error(command.request_id, kErrorSilentRender,
+                        before.error.empty() ? "Render is silent." : before.error);
+    }
+    return make_error(command.request_id, kErrorAudioRead,
+                      before.error.empty() ? "Could not analyze rendered WAV." : before.error);
+  }
+
+  MasterPlan plan;
+  if (!compile_master(before, *intent, inspect_master().volume, params.keep_dynamic, &plan)) {
+    return make_error(command.request_id, kErrorValidation,
+                      plan.error.empty() ? "Could not compile master plan." : plan.error);
+  }
+
+  const bool dry_run = params.dry_run.value_or(false);
+  nlohmann::json result = master_plan_json(plan);
+  result["dryRun"] = dry_run;
+  result["before"] = before_response.result;
+  result["masterFxBefore"] = master_fx_list_json();
+  result["scope"] = range.scope;
+  result["startSeconds"] = range.start_seconds;
+  result["endSeconds"] = range.end_seconds;
+  if (!range.section_id.empty()) {
+    result["sectionId"] = range.section_id;
+  }
+
+  if (dry_run) {
+    result["executed"] = false;
+    result["verified"] = false;
+    result["intentPassed"] = false;
+    return make_ok(command.request_id, std::move(result));
+  }
+
+  const bool top_level = !undo_group_active();
+  const std::string label = master_undo_label(*intent);
+  bool failed = false;
+  std::string fail_code = kErrorReaperApi;
+  std::string fail_message;
+  nlohmann::json actions_json = nlohmann::json::array();
+
+  {
+    UndoBlock undo(label.c_str(), UNDO_STATE_ALL);
+    for (const MasterAction& action : plan.actions) {
+      switch (action.kind) {
+        case MasterActionKind::SetMasterVolume: {
+          auto updated = set_master_volume(action.volume);
+          if (!updated) {
+            failed = true;
+            fail_message = "REAPER did not set master volume.";
+          } else {
+            actions_json.push_back(
+                {{"kind", "set_master_volume"}, {"volume", *updated}, {"applied", true}});
+          }
+          break;
+        }
+        case MasterActionKind::EnsureFx: {
+          const int fx = ensure_track_fx(master, action.fx_name);
+          if (fx < 0) {
+            failed = true;
+            fail_code = kErrorPluginNotFound;
+            fail_message = "REAPER did not insert " + action.fx_name + " on the master track.";
+          } else {
+            actions_json.push_back({
+                {"kind", "ensure_fx"},
+                {"fxName", action.fx_name},
+                {"fxIndex", fx},
+                {"applied", true},
+            });
+          }
+          break;
+        }
+        case MasterActionKind::SetFxParam: {
+          const int fx = find_track_fx_index(master, action.fx_name);
+          const bool applied =
+              fx >= 0 && set_master_fx_param_fallback(master, fx, action.param_name, action.param_value);
+          actions_json.push_back({
+              {"kind", "set_fx_param"},
+              {"fxName", action.fx_name},
+              {"param", action.param_name},
+              {"applied", applied},
+          });
+          break;
+        }
+      }
+      if (failed) {
+        break;
+      }
+    }
+    if (!failed) {
+      refresh_reaper_ui();
+    }
+  }
+
+  if (failed) {
+    if (top_level) {
+      const char* undo_now = current_undo_label();
+      if (undo_now && label == undo_now) {
+        perform_undo();
+      }
+    }
+    return make_error(command.request_id, fail_code, fail_message);
+  }
+
+  const Response after_response = analysis_from_render(command, range);
+  if (!after_response.success) {
+    return after_response;
+  }
+  const MixAnalysis after = analyze_wav_file(after_response.result.value("renderPath", std::string()));
+  const MasterVerification verification = verify_master(before, after, plan);
+  nlohmann::json verified = master_verification_json(verification);
+
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = std::string("Master: ") + master_intent_name(*intent);
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"apply_master"};
+    record_transaction(record);
+  }
+
+  result["executed"] = true;
+  result["actions"] = std::move(actions_json);
+  result["after"] = after_response.result;
+  result["delta"] = verified["delta"];
+  result["evidence"] = verified["evidence"];
+  result["failures"] = verified["failures"];
+  result["intentPassed"] = verification.intent_passed;
+  result["verified"] = verification.intent_passed;
+  result["masterFxAfter"] = master_fx_list_json();
+  result["undoLabel"] = label;
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_validate_dsp_graph(const Command& command) {
+  const DspValidation validation = validate_dsp_graph_json(command.validate_dsp_graph.graph);
+  nlohmann::json result = dsp_validation_json(validation);
+  if (!validation.ok) {
+    return make_error(command.request_id, kErrorDspGraphInvalid,
+                      validation.error.empty() ? "DSP graph is invalid." : validation.error);
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
+std::string jsfx_add_name(const std::string& value) {
+  std::string out = value;
+  for (char& c : out) {
+    if (c == '\\') {
+      c = '/';
+    }
+  }
+  return out;
+}
+
+bool write_text_file(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    return false;
+  }
+  out.write(text.data(), static_cast<std::streamsize>(text.size()));
+  out.flush();
+  return static_cast<bool>(out);
+}
+
+std::optional<FxInfo> insert_jsfx_effect(const std::string& track_id, const JsfxCompile& compiled,
+                                         const std::filesystem::path& jsfx_path,
+                                         const std::optional<int>& index) {
+  MediaTrack* track = find_track_by_id(track_id);
+  if (!track || !TrackFX_AddByName) {
+    return std::nullopt;
+  }
+  int instantiate = -1;
+  if (index.has_value()) {
+    instantiate = -1000 - *index;
+  }
+  const std::string posix_path = jsfx_add_name(jsfx_path.generic_string());
+  const std::vector<std::string> names = {
+      "JS:" + compiled.relative_path,
+      "JS:" + compiled.relative_path + ".jsfx",
+      std::string("JS:\"") + compiled.relative_path + "\"",
+      "JS:" + compiled.slug,
+      "JS:" + compiled.slug + ".jsfx",
+      "JS:" + compiled.desc,
+      posix_path,
+      std::string("JS:") + posix_path,
+  };
+  for (const std::string& name : names) {
+    int added = TrackFX_AddByName(track, name.c_str(), false, instantiate);
+    if (added < 0 && instantiate != -1) {
+      added = TrackFX_AddByName(track, name.c_str(), false, -1);
+    }
+    if (added >= 0) {
+      refresh_reaper_ui();
+      return inspect_track_fx(track, added);
+    }
+  }
+  return std::nullopt;
+}
+
+nlohmann::json generated_macro_list(MediaTrack* track, int fx_index, const std::vector<JsfxSlider>& sliders) {
+  nlohmann::json macros = nlohmann::json::array();
+  for (const JsfxSlider& slot : sliders) {
+    nlohmann::json row = {
+        {"name", slot.name},
+        {"slider", slot.index},
+        {"mapping", slot.mapping},
+    };
+    auto param = find_track_fx_param(track, fx_index, std::nullopt, slot.name);
+    if (param) {
+      row["value"] = param->value;
+      row["min"] = param->min;
+      row["max"] = param->max;
+      row["paramIndex"] = param->index;
+      row["formatted"] = param->formatted;
+    } else {
+      row["value"] = slot.default_value;
+      row["min"] = slot.min;
+      row["max"] = slot.max;
+    }
+    macros.push_back(std::move(row));
+  }
+  return macros;
+}
+
+Response handle_insert_generated_fx(const Command& command) {
+  const InsertGeneratedFxParams& params = command.insert_generated_fx;
+  if (!find_track_by_id(params.track_id)) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+
+  nlohmann::json graph_json = params.graph;
+  if (!graph_json.is_object() || !graph_json.contains("nodes")) {
+    graph_json = preset_dsp_graph_json(params.intent);
+  }
+  if (!graph_json.is_object() || !graph_json.contains("nodes")) {
+    return make_error(command.request_id, kErrorValidation,
+                      "insert_generated_fx.intent is not a known DSP preset.");
+  }
+
+  const JsfxCompile compiled = compile_dsp_graph_json_to_jsfx(graph_json);
+  if (!compiled.ok) {
+    return make_error(command.request_id, kErrorDspGraphInvalid,
+                      compiled.error.empty() ? "DSP graph is invalid." : compiled.error);
+  }
+
+  MediaTrack* source_track = nullptr;
+  if (compiled.sidechain_count > 0) {
+    if (params.source_track_id.empty()) {
+      return make_error(command.request_id, kErrorValidation,
+                        "insert_generated_fx.sourceTrackId is required for sidechain graphs.");
+    }
+    if (params.source_track_id == params.track_id) {
+      return make_error(command.request_id, kErrorValidation,
+                        "insert_generated_fx.sourceTrackId must differ from trackId.");
+    }
+    source_track = find_track_by_id(params.source_track_id);
+    if (!source_track) {
+      return make_error(command.request_id, kErrorTrackNotFound, "Sidechain source track does not exist.");
+    }
+  }
+
+  if (!GetResourcePath) {
+    return make_error(command.request_id, kErrorReaperApi, "GetResourcePath is unavailable.");
+  }
+  const char* resource = GetResourcePath();
+  if (!resource || !resource[0]) {
+    return make_error(command.request_id, kErrorReaperApi, "GetResourcePath returned empty.");
+  }
+
+  const std::filesystem::path dir =
+      std::filesystem::path(resource) / "Effects" / "reaper_production_os" / "generated";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  if (ec) {
+    return make_error(command.request_id, kErrorReaperApi,
+                      "Could not create Effects/reaper_production_os/generated.");
+  }
+  const std::filesystem::path jsfx_path = dir / (compiled.slug + ".jsfx");
+  const std::filesystem::path sidecar_path = dir / (compiled.slug + ".graph.json");
+  nlohmann::json sidecar = {
+      {"graph", graph_json},
+      {"sourceHash", compiled.hash},
+      {"slug", compiled.slug},
+      {"relativePath", compiled.relative_path},
+      {"name", compiled.desc},
+  };
+  nlohmann::json slider_json = nlohmann::json::array();
+  for (const JsfxSlider& slot : compiled.sliders) {
+    slider_json.push_back({
+        {"index", slot.index},
+        {"name", slot.name},
+        {"min", slot.min},
+        {"max", slot.max},
+        {"default", slot.default_value},
+        {"mapping", slot.mapping},
+    });
+  }
+  sidecar["sliders"] = std::move(slider_json);
+
+  if (!write_text_file(jsfx_path, compiled.source) || !write_text_file(sidecar_path, sidecar.dump(2))) {
+    return make_error(command.request_id, kErrorReaperApi, "Could not write generated JSFX.");
+  }
+
+  const bool top_level = !undo_group_active();
+  const bool reactive = compiled.sidechain_count > 0;
+  const char* label = reactive ? "AI: Insert reactive FX" : "AI: Insert generated FX";
+  std::optional<FxInfo> inserted;
+  int send_index = -1;
+  {
+    UndoBlock undo(label, UNDO_STATE_ALL);
+    if (reactive) {
+      MediaTrack* dest = find_track_by_id(params.track_id);
+      send_index = ensure_sidechain_send(source_track, dest, 2);
+    }
+    if (!reactive || send_index >= 0) {
+      inserted = insert_jsfx_effect(params.track_id, compiled, jsfx_path, params.index);
+    }
+  }
+  if (reactive && send_index < 0) {
+    std::filesystem::remove(jsfx_path, ec);
+    std::filesystem::remove(sidecar_path, ec);
+    return make_error(command.request_id, kErrorReaperApi, "Could not create the sidechain send.");
+  }
+  if (!inserted) {
+    std::filesystem::remove(jsfx_path, ec);
+    std::filesystem::remove(sidecar_path, ec);
+    return make_error(command.request_id, kErrorPluginNotFound,
+                      "REAPER could not insert the generated JSFX.");
+  }
+
+  MediaTrack* track = find_track_by_id(params.track_id);
+  nlohmann::json result = fx_json(*inserted);
+  result["trackId"] = params.track_id;
+  result["ok"] = true;
+  result["graphId"] = compiled.validation.graph_id;
+  result["graphName"] = compiled.desc;
+  result["slug"] = compiled.slug;
+  result["relativePath"] = compiled.relative_path;
+  result["sourceHash"] = compiled.hash;
+  result["emittedJsfx"] = true;
+  result["reactive"] = reactive;
+  result["sidechainCount"] = compiled.sidechain_count;
+  result["macros"] = generated_macro_list(track, inserted->index, compiled.sliders);
+  result["undoLabel"] = label;
+  if (reactive) {
+    result["sourceTrackId"] = params.source_track_id;
+    result["sendIndex"] = send_index;
+    result["destChannel"] = 2;
+  }
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = std::string(reactive ? "Insert reactive FX: " : "Insert generated FX: ") + compiled.desc;
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"insert_generated_fx"};
+    record.affected_ids = {params.track_id, inserted->id};
+    if (reactive) {
+      record.affected_ids.push_back(params.source_track_id);
+    }
+    record_transaction(record);
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_set_effect_macro(const Command& command) {
+  const SetEffectMacroParams& params = command.set_effect_macro;
+  MediaTrack* track = find_track_by_id(params.track_id);
+  if (!track) {
+    return make_error(command.request_id, kErrorTrackNotFound, "Track does not exist.");
+  }
+
+  std::optional<FxInfo> fx;
+  if (!params.fx_id.empty() || params.index.has_value()) {
+    FxSlotParams slot;
+    slot.track_id = params.track_id;
+    slot.fx_id = params.fx_id;
+    slot.index = params.index;
+    fx = resolve_fx_slot(track, slot);
+    if (!fx) {
+      return fx_slot_missing(command.request_id, track, slot);
+    }
+  } else {
+    const std::vector<FxInfo> chain = list_track_fx(track);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      if (find_track_fx_param(track, it->index, std::nullopt, params.macro)) {
+        fx = *it;
+        break;
+      }
+    }
+    if (!fx) {
+      return make_error(command.request_id, kErrorFxNotFound,
+                        "No generated FX with that macro was found on the track.");
+    }
+  }
+
+  auto current = find_track_fx_param(track, fx->index, std::nullopt, params.macro);
+  if (!current) {
+    return make_error(command.request_id, kErrorParamNotFound, "Effect macro does not exist.");
+  }
+
+  const double span = current->max - current->min;
+  double next = current->value;
+  if (params.value.has_value()) {
+    next = *params.value;
+  } else if (params.delta.has_value()) {
+    next = current->value + *params.delta * (std::abs(span) > 1e-12 ? span : 1.0);
+  } else {
+    const double amount = params.amount.value_or(0.15);
+    next = current->value + amount * (std::abs(span) > 1e-12 ? span : 1.0);
+  }
+
+  const bool top_level = !undo_group_active();
+  const char* label = "AI: Set effect macro";
+  std::optional<FxParamInfo> updated;
+  {
+    UndoBlock undo(label, UNDO_STATE_ALL);
+    updated = set_track_fx_param(track, fx->index, current->index, next);
+  }
+  if (!updated) {
+    return make_error(command.request_id, kErrorReaperApi, "REAPER did not set the effect macro.");
+  }
+
+  nlohmann::json result = fx_json(*fx);
+  result["trackId"] = params.track_id;
+  result["macro"] = params.macro;
+  result["paramIndex"] = updated->index;
+  result["paramName"] = updated->name;
+  result["value"] = updated->value;
+  result["previousValue"] = current->value;
+  result["min"] = updated->min;
+  result["max"] = updated->max;
+  result["formatted"] = updated->formatted;
+  result["undoLabel"] = label;
+  if (top_level) {
+    TransactionRecord record;
+    record.id = std::string("txn_") + make_uuid();
+    record.instruction = std::string("Set effect macro: ") + params.macro;
+    record.undo_label = label;
+    record.status = "committed";
+    record.command_types = {"set_effect_macro"};
+    record.affected_ids = {params.track_id, fx->id};
+    record_transaction(record);
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
 }  // namespace
 
 
@@ -2953,6 +3630,18 @@ Response execute_command(const Command& command) {
       return handle_get_section_context(command);
     case CommandType::RunReaScript:
       return handle_run_reascript(command);
+    case CommandType::AnalyzeMix:
+      return handle_analyze_mix(command);
+    case CommandType::CompareMix:
+      return handle_compare_mix(command);
+    case CommandType::ApplyMaster:
+      return handle_apply_master(command);
+    case CommandType::ValidateDspGraph:
+      return handle_validate_dsp_graph(command);
+    case CommandType::InsertGeneratedFx:
+      return handle_insert_generated_fx(command);
+    case CommandType::SetEffectMacro:
+      return handle_set_effect_macro(command);
     case CommandType::Undo:
       return handle_undo(command);
     case CommandType::Redo:

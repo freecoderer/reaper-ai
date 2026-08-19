@@ -130,6 +130,13 @@ def main(argv: list[str] | None = None) -> int:
             "enable_fx",
             "disable_fx",
             "set_fx_parameter",
+            "analyze_mix",
+            "compare_mix",
+            "apply_master",
+            "validate_dsp_graph",
+            "insert_generated_fx",
+            "set_effect_macro",
+            "insert_reactive_fx",
         ],
     )
     parser.add_argument("args", nargs="*", help="command arguments (name, trackId, values)")
@@ -374,6 +381,83 @@ def main(argv: list[str] | None = None) -> int:
             parameters = {"sectionType": extra[0]}
         if len(extra) >= 2:
             parameters["occurrence"] = int(extra[1])
+    elif parsed.type == "analyze_mix":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        else:
+            parameters = {}
+            if extra:
+                parameters["scope"] = extra[0]
+            if len(extra) >= 2:
+                parameters["sectionType"] = extra[1]
+            if len(extra) >= 3:
+                parameters["occurrence"] = int(extra[2])
+    elif parsed.type == "compare_mix":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif len(extra) >= 2:
+            parameters = {
+                "a": {"scope": "section", "sectionType": extra[0]},
+                "b": {"scope": "section", "sectionType": extra[1]},
+            }
+            if len(extra) >= 3:
+                parameters["intent"] = extra[2]
+        else:
+            parser.error("compare_mix requires JSON or aType bType [intent]")
+    elif parsed.type == "apply_master":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif extra:
+            parameters = {"intent": extra[0]}
+        else:
+            parameters = {"intent": "streaming"}
+    elif parsed.type == "validate_dsp_graph":
+        if not extra:
+            parser.error("validate_dsp_graph requires JSON or a graph file path")
+        raw = extra[0]
+        if raw.startswith("{"):
+            loaded = json.loads(raw)
+        else:
+            with open(raw, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+        if isinstance(loaded, dict) and isinstance(loaded.get("graph"), dict):
+            parameters = {"graph": loaded["graph"]}
+        elif isinstance(loaded, dict):
+            parameters = {"graph": loaded}
+        else:
+            parser.error("validate_dsp_graph JSON must be an object")
+    elif parsed.type == "insert_generated_fx":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif len(extra) >= 3:
+            parameters = {"trackId": extra[0], "intent": extra[1], "sourceTrackId": extra[2]}
+        elif len(extra) >= 2:
+            parameters = {"trackId": extra[0], "intent": extra[1]}
+        elif extra:
+            parameters = {"trackId": extra[0], "intent": "dark_tape_delay"}
+        else:
+            parser.error("insert_generated_fx requires JSON or trackId [intent] [sourceTrackId]")
+    elif parsed.type == "insert_reactive_fx":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif len(extra) >= 2:
+            parameters = {
+                "trackId": extra[0],
+                "sourceTrackId": extra[1],
+                "intent": extra[2] if len(extra) > 2 else "darken_on_kick",
+            }
+        else:
+            parser.error("insert_reactive_fx requires JSON or trackId sourceTrackId [intent]")
+        parsed.type = "insert_generated_fx"
+    elif parsed.type == "set_effect_macro":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif len(extra) >= 3:
+            parameters = {"trackId": extra[0], "macro": extra[1], "amount": float(extra[2])}
+        elif len(extra) == 2:
+            parameters = {"trackId": extra[0], "macro": extra[1]}
+        else:
+            parser.error("set_effect_macro requires JSON or trackId macro [amount]")
 
     timeout = 25.0 if parsed.type in {
         "analyze_source",
@@ -385,7 +469,19 @@ def main(argv: list[str] | None = None) -> int:
         "get_project_snapshot",
         "get_selected_context",
         "get_section_context",
+        "analyze_mix",
+        "compare_mix",
+        "apply_master",
+        "insert_generated_fx",
+        "set_effect_macro",
+        "insert_reactive_fx",
     } else 6.0
+    if parsed.type == "analyze_mix":
+        timeout = 130.0
+    elif parsed.type == "compare_mix":
+        timeout = 190.0
+    elif parsed.type == "apply_master":
+        timeout = 190.0
     with ReaperClient(parsed.host, parsed.port, timeout=timeout) as client:
         response = client.request(parsed.type, parameters)
     json.dump(response, sys.stdout, indent=2, ensure_ascii=False)

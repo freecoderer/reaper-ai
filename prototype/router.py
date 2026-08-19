@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import time
 from typing import Any, Callable
 
 from prototype.compose import MelodyNote, generate_melody, rewrite_tail, simplify_melody
@@ -10,10 +12,13 @@ from prototype.parse import MelodyRequest, parse_melody_request
 from prototype.session import append_log, load_session, log_path, notes_from_session, save_session, session_path
 from prototype.verify import (
     VerifyError,
+    certification,
+    collect_peaks,
     find_track,
     midi_item,
     notes_from_live,
     synth_on_track,
+    track_audible_ready,
     verify_create,
     verify_replace_range,
 )
@@ -89,8 +94,30 @@ def format_debug(trace: dict[str, Any], success: bool) -> str:
         if key == "notes":
             continue
         lines.append(f"{key} = {value}")
+    cert = trace.get("certification") or {}
+    if cert:
+        lines.extend(["", "[Certification]"])
+        for key in (
+            "midiCreated",
+            "instrumentAssigned",
+            "projectStateValid",
+            "cppVerificationPassed",
+            "playbackStarted",
+            "audibleOutputConfirmed",
+            "status",
+        ):
+            if key in cert:
+                lines.append(f"{key} = {cert.get(key)}")
+        peaks = cert.get("peaks") or {}
+        if peaks:
+            lines.append(f"peak = {peaks.get('peak')}")
     lines.append("")
-    lines.append("SUCCESS" if success else "FAILED")
+    if success and (cert.get("audibleOutputConfirmed") is True):
+        lines.append("SUCCESS")
+    elif success:
+        lines.append("STRUCTURALLY_VERIFIED")
+    else:
+        lines.append("FAILED")
     return "\n".join(lines)
 
 
@@ -307,11 +334,116 @@ def _mutate_cpp(
     }
 
 
-def _play(request_fn: RequestFn, progress: ProgressFn | None) -> dict[str, Any]:
+def _play(request_fn: RequestFn, progress: ProgressFn | None, *, start_seconds: float = 0.0) -> dict[str, Any]:
     _require(request_fn, "stop")
-    played = _require(request_fn, "play")
-    _progress(progress, "Playing...")
+    played = _require(request_fn, "play", {"startSeconds": float(start_seconds)})
+    _progress(progress, "Playing from the start of the melody...")
     return played
+
+
+def _require_audible() -> bool:
+    flag = str(os.environ.get("REAPER_AI_REQUIRE_AUDIBLE") or "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    skip = str(os.environ.get("REAPER_AI_SKIP_AUDIBLE") or "").strip().lower()
+    if skip in {"1", "true", "yes"}:
+        return False
+    return False
+
+
+def _confirm_audible(
+    request_fn: RequestFn,
+    *,
+    track_id: str,
+    track_name: str,
+    timeout_seconds: float = 1.25,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    deadline = time.time() + timeout_seconds
+    best: dict[str, Any] = {"measured": False, "peak": 0.0}
+    snapshot: dict[str, Any] = {}
+    while time.time() < deadline:
+        snapshot = _require(request_fn, "get_project_state")
+        track = find_track(snapshot, track_id=track_id, name=track_name)
+        peaks = collect_peaks(snapshot, track)
+        if float(peaks.get("peak") or 0.0) >= float(best.get("peak") or 0.0):
+            best = peaks
+        if float(peaks.get("peak") or 0.0) >= 1e-4:
+            return peaks, snapshot
+        time.sleep(0.05)
+    return best, snapshot
+
+
+def _finish(
+    *,
+    payload: dict[str, Any],
+    debug: dict[str, Any],
+    snapshot: dict[str, Any],
+    track: dict[str, Any] | None,
+    verified: dict[str, Any],
+    request_fn: RequestFn,
+    progress: ProgressFn | None,
+    play: bool,
+    start_seconds: float = 0.0,
+) -> dict[str, Any]:
+    path = track_audible_ready(track, snapshot)
+    track_id = str(verified.get("trackId") or (track or {}).get("id") or "")
+    if track_id and float(path.get("trackVolume") or 0.0) < 0.05:
+        _require(request_fn, "set_track_volume", {"trackId": track_id, "volume": 1.0})
+        snapshot = _require(request_fn, "get_project_state")
+        track = find_track(snapshot, track_id=track_id, name=str(payload.get("trackName") or "")) or track
+        path = track_audible_ready(track, snapshot)
+    debug["verify"] = {
+        **{key: value for key, value in verified.items() if key != "notes"},
+        **(debug.get("verify") or {}),
+        **path,
+    }
+    playing = False
+    peaks: dict[str, Any] = {"measured": False, "peak": 0.0}
+    if play:
+        if not path["playbackPathReady"]:
+            raise VerifyError(
+                "Melody is in the project but the playback path is muted or at zero volume.",
+                payload=path,
+            )
+        transport = _play(request_fn, progress, start_seconds=start_seconds)
+        payload["transport"] = transport
+        playing = bool(transport.get("playing"))
+        if not playing:
+            after = _require(request_fn, "get_project_state")
+            playing = bool((after.get("transport") or {}).get("playing"))
+            snapshot = after
+            track = find_track(snapshot, track_id=str(verified.get("trackId") or ""), name=str(payload.get("trackName") or "")) or track
+        if not playing:
+            raise VerifyError("C++ play did not start native transport.", payload=transport)
+        peaks, snapshot = _confirm_audible(
+            request_fn,
+            track_id=str(verified.get("trackId") or ""),
+            track_name=str(payload.get("trackName") or TRACK_NAME),
+        )
+        debug["transport"] = "action_play"
+        payload["peaks"] = peaks
+    audible = play and bool(peaks.get("measured")) and float(peaks.get("peak") or 0.0) >= 1e-4
+    cert = certification(
+        midi_created=int(verified.get("noteCount") or 0) > 0,
+        instrument_assigned=bool(verified.get("instrumentOk")),
+        project_state_valid=bool(verified.get("trackExists") and verified.get("itemValid") and verified.get("tempoOk")),
+        cpp_verification_passed=True,
+        playback_started=playing if play else False,
+        audible_output_confirmed=audible,
+        peaks=peaks,
+    )
+    if play and _require_audible() and not audible:
+        raise VerifyError(
+            "Transport is playing but C++ peak meters did not confirm audible output.",
+            payload=cert,
+        )
+    debug["certification"] = cert
+    payload["certification"] = cert
+    payload["debug"] = debug
+    payload["debugText"] = format_debug(debug, True)
+    _progress(progress, payload["debugText"])
+    save_session(payload)
+    return payload
 
 
 def _store(
@@ -530,12 +662,16 @@ def _create(
             debug=debug,
         )
         _progress(progress, "Ready.")
-        _progress(progress, payload["debugText"])
-        if play:
-            payload["transport"] = _play(request_fn, progress)
-            debug["transport"] = "action_play"
-            payload["debug"] = debug
-            payload["debugText"] = format_debug(debug, True)
+        payload = _finish(
+            payload=payload,
+            debug=debug,
+            snapshot=snapshot,
+            track=track,
+            verified=verified,
+            request_fn=request_fn,
+            progress=progress,
+            play=play,
+        )
         append_log("SUCCESS " + str(log_path()))
         return payload
     except (PrototypeError, VerifyError) as exc:
@@ -692,9 +828,16 @@ def _edit(
         payload["edit"] = kind
         payload["previousNoteCount"] = len(current)
         _progress(progress, "Ready.")
-        _progress(progress, payload["debugText"])
-        if play:
-            payload["transport"] = _play(request_fn, progress)
+        payload = _finish(
+            payload=payload,
+            debug=debug,
+            snapshot=snapshot,
+            track=track,
+            verified=verified,
+            request_fn=request_fn,
+            progress=progress,
+            play=play,
+        )
         return payload
     except (PrototypeError, VerifyError) as exc:
         debug["verify"] = {"error": str(exc)}

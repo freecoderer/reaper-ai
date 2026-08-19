@@ -69,10 +69,82 @@ def synth_on_track(track: dict[str, Any] | None) -> bool:
     for fx in track.get("fx") or []:
         if not isinstance(fx, dict):
             continue
+        if fx.get("enabled") is False:
+            continue
         blob = f"{fx.get('name') or ''} {fx.get('ident') or ''} {fx.get('shortName') or ''}".lower()
         if "reasynth" in blob or "synth" in blob:
             return True
     return False
+
+
+def track_audible_ready(track: dict[str, Any] | None, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    track = track or {}
+    master = (snapshot or {}).get("master") if isinstance(snapshot, dict) else {}
+    master = master if isinstance(master, dict) else {}
+    volume = float(track.get("volume") if track.get("volume") is not None else 1.0)
+    master_volume = float(master.get("volume") if master.get("volume") is not None else 1.0)
+    muted = bool(track.get("mute"))
+    master_muted = bool(master.get("mute"))
+    ready = (not muted) and (not master_muted) and volume >= 0.05 and master_volume >= 0.05
+    return {
+        "trackMuted": muted,
+        "masterMuted": master_muted,
+        "trackVolume": volume,
+        "masterVolume": master_volume,
+        "playbackPathReady": ready,
+    }
+
+
+def collect_peaks(snapshot: dict[str, Any], track: dict[str, Any] | None) -> dict[str, Any]:
+    track = track or {}
+    master = snapshot.get("master") if isinstance(snapshot.get("master"), dict) else {}
+    measured = "peakL" in track or "peakR" in track or "peakL" in master or "peakR" in master
+    peak_l = float(track.get("peakL") or 0.0)
+    peak_r = float(track.get("peakR") or 0.0)
+    master_l = float(master.get("peakL") or 0.0)
+    master_r = float(master.get("peakR") or 0.0)
+    peak = max(peak_l, peak_r, master_l, master_r)
+    return {
+        "measured": measured,
+        "trackPeakL": peak_l,
+        "trackPeakR": peak_r,
+        "masterPeakL": master_l,
+        "masterPeakR": master_r,
+        "peak": peak,
+    }
+
+
+def certification(
+    *,
+    midi_created: bool,
+    instrument_assigned: bool,
+    project_state_valid: bool,
+    cpp_verification_passed: bool,
+    playback_started: bool,
+    audible_output_confirmed: bool,
+    peaks: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    flags = {
+        "midiCreated": bool(midi_created),
+        "instrumentAssigned": bool(instrument_assigned),
+        "projectStateValid": bool(project_state_valid),
+        "cppVerificationPassed": bool(cpp_verification_passed),
+        "playbackStarted": bool(playback_started),
+        "audibleOutputConfirmed": bool(audible_output_confirmed),
+    }
+    structural = all(
+        flags[key]
+        for key in ("midiCreated", "instrumentAssigned", "projectStateValid", "cppVerificationPassed")
+    )
+    if all(flags.values()):
+        status = "audio_verified"
+    elif structural and flags["playbackStarted"]:
+        status = "structurally_verified"
+    elif structural:
+        status = "executed"
+    else:
+        status = "failed"
+    return {**flags, "status": status, "peaks": peaks or {}}
 
 
 def item_covers_bars(item: dict[str, Any] | None, bars: int, tempo_bpm: float) -> bool:
@@ -117,6 +189,7 @@ def verify_create(
         raise VerifyError("MIDI item is shorter than the requested bar length.", payload=item)
     if require_synth and not synth_on_track(track):
         raise VerifyError("No audible instrument (ReaSynth/synth) on the melody track.", payload=track)
+    path = track_audible_ready(track, snapshot)
     return {
         "trackExists": True,
         "itemValid": True,
@@ -124,6 +197,9 @@ def verify_create(
         "tempoOk": True,
         "itemLengthOk": True,
         "instrumentOk": synth_on_track(track),
+        "trackMuted": path["trackMuted"],
+        "masterMuted": path["masterMuted"],
+        "playbackPathReady": path["playbackPathReady"],
         "trackId": track.get("id"),
         "itemId": item.get("id"),
         "notes": live,

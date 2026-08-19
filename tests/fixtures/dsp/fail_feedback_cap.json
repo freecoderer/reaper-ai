@@ -1,0 +1,10 @@
+{
+  "type": "effect_graph",
+  "id": "graph_hot_fb",
+  "name": "Hot Feedback",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 200, "feedback": 0.99 } }
+  ],
+  "connections": [["input", "delay_1"], ["delay_1", "output"]]
+}

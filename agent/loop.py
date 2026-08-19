@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from agent.advisor import (
@@ -18,6 +19,9 @@ from agent.planner import plan_utterance
 from agent.schemas import UnsupportedIntent
 from agent.summary import summarize_project
 from agent.versions import capture_version, restore_version
+from agent.workflow import compile_workflow, compile_workflow_commands, match_workflow_utterance, run_workflow
+from agent.observe import record_observation
+from agent.reliability import check_reaper_status, match_check_reaper_utterance
 
 
 class AgentError(RuntimeError):
@@ -104,9 +108,89 @@ class ConversationAgent:
         return state
 
     def say(self, utterance: str) -> dict[str, Any]:
+        started = time.perf_counter()
         text = utterance.strip()
+        try:
+            result = self._say(text)
+        except AgentError as exc:
+            record_observation(
+                utterance=text,
+                tool="conversation_agent",
+                error={"code": exc.code, "message": str(exc)},
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                mutated=False,
+                read_only=True,
+            )
+            raise
+        verified = result.get("verified") if isinstance(result.get("verified"), dict) else {}
+        result["observation"] = record_observation(
+            utterance=text,
+            tool="conversation_agent",
+            plan=result.get("plan"),
+            commands=result.get("commands") if isinstance(result.get("commands"), list) else [],
+            verification=verified.get("verification") if isinstance(verified.get("verification"), dict) else None,
+            latency_ms=round((time.perf_counter() - started) * 1000, 2),
+            mutated=bool(verified.get("mutated")),
+            read_only=not bool(verified.get("mutated")),
+            error=result.get("error") if isinstance(result.get("error"), dict) else None,
+        )
+        return result
+
+    def _say(self, text: str) -> dict[str, Any]:
         if not text:
             raise AgentError("Utterance is empty.", "INVALID_PLAN")
+
+        if match_check_reaper_utterance(text):
+            payload = check_reaper_status(self._request)
+            return {
+                "utterance": text,
+                "plan": {"plan": "Check REAPER connectivity.", "intents": []},
+                "commands": [],
+                "results": [payload],
+                "connected": payload.get("connected"),
+                "context": self.context.snapshot(),
+                "project": {},
+                "verified": {
+                    "mutated": False,
+                    "connected": payload.get("connected"),
+                    "version": payload.get("version"),
+                },
+                "error": payload.get("error"),
+            }
+
+        kind = match_workflow_utterance(text)
+        if kind:
+            state = self._inspect_advice()
+            try:
+                if kind == "inspect":
+                    payload = compile_workflow(state)
+                    payload["commands"] = compile_workflow_commands(payload, state)
+                    payload["applied"] = False
+                    payload["readOnly"] = True
+                    payload["mutated"] = False
+                else:
+                    payload = run_workflow(state, self._request, dry_run=False)
+            except UnsupportedIntent as exc:
+                raise AgentError(str(exc), getattr(exc, "code", "UNSUPPORTED_INTENT")) from exc
+            verified = self._inspect()
+            self.context.prune(verified)
+            verification = payload.get("verification") if isinstance(payload.get("verification"), dict) else {}
+            return {
+                "utterance": text,
+                "workflow": payload,
+                "plan": payload.get("plan") or {"plan": "Production workflow.", "intents": []},
+                "commands": payload.get("commands") or [],
+                "results": [payload],
+                "context": self.context.snapshot(),
+                "project": summarize_project(verified),
+                "verified": {
+                    "tempo": verified.get("tempo"),
+                    "trackCount": len(verified.get("tracks") or []),
+                    "mutated": bool(payload.get("applied")),
+                    "verification": verification,
+                    "ready": payload.get("ready"),
+                },
+            }
 
         from prototype.parse import match_prototype_utterance
         from prototype.engine import PrototypeError, run_prototype

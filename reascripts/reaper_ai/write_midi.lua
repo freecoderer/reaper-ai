@@ -132,6 +132,9 @@ end
 local function assign_instrument(track)
   local existing, index = existing_synth(track)
   if existing then
+    if reaper.TrackFX_SetEnabled then
+      reaper.TrackFX_SetEnabled(track, index, true)
+    end
     return existing, index, true
   end
   local names = {
@@ -142,11 +145,58 @@ local function assign_instrument(track)
   for _, name in ipairs(names) do
     local fx_index = reaper.TrackFX_AddByName(track, name, false, 1)
     if fx_index and fx_index >= 0 then
+      if reaper.TrackFX_SetEnabled then
+        reaper.TrackFX_SetEnabled(track, fx_index, true)
+      end
       local _, fx_name = reaper.TrackFX_GetFXName(track, fx_index, "")
       return fx_name ~= "" and fx_name or name, fx_index, false
     end
   end
   return "", -1, false
+end
+
+local function any_track_soloed()
+  local count = reaper.CountTracks(0)
+  for index = 0, count - 1 do
+    local track = reaper.GetTrack(0, index)
+    if track and reaper.GetMediaTrackInfo_Value(track, "I_SOLO") > 0.5 then
+      return true
+    end
+  end
+  return false
+end
+
+local function prepare_playback(track, item, start_time)
+  reaper.SetMediaTrackInfo_Value(track, "B_MUTE", 0)
+  if reaper.GetMediaTrackInfo_Value(track, "D_VOL") < 0.05 then
+    reaper.SetMediaTrackInfo_Value(track, "D_VOL", 1.0)
+  end
+  if reaper.SetMediaTrackInfo_Value then
+    reaper.SetMediaTrackInfo_Value(track, "I_FXEN", 1)
+  end
+  if any_track_soloed() then
+    reaper.SetMediaTrackInfo_Value(track, "I_SOLO", 1)
+  end
+  local master = reaper.GetMasterTrack and reaper.GetMasterTrack(0)
+  if master then
+    reaper.SetMediaTrackInfo_Value(master, "B_MUTE", 0)
+    if reaper.GetMediaTrackInfo_Value(master, "D_VOL") < 0.05 then
+      reaper.SetMediaTrackInfo_Value(master, "D_VOL", 1.0)
+    end
+  end
+  if item then
+    reaper.SetMediaItemInfo_Value(item, "B_MUTE", 0)
+    reaper.SetMediaItemSelected(item, true)
+  end
+  if reaper.SetOnlyTrackSelected then
+    reaper.SetOnlyTrackSelected(track)
+  end
+  if reaper.SetEditCurPos then
+    reaper.SetEditCurPos(start_time or 0, true, false)
+  end
+  if reaper.GetSetRepeat then
+    reaper.GetSetRepeat(0)
+  end
 end
 
 local function write_result(path, fields)
@@ -248,7 +298,12 @@ local ok, err = pcall(function()
   else
     instrument, fx_index = existing_synth(track)
     reused = instrument ~= ""
+    if fx_index >= 0 and reaper.TrackFX_SetEnabled then
+      reaper.TrackFX_SetEnabled(track, fx_index, true)
+    end
   end
+
+  prepare_playback(track, item, start_time)
 
   local guid = ""
   if reaper.GetTrackGUID then
@@ -266,6 +321,8 @@ local ok, err = pcall(function()
     {"fxIndex", fx_index},
     {"instrumentReused", reused and 1 or 0},
     {"noteCountPlanned", #job.notes},
+    {"trackMuted", reaper.GetMediaTrackInfo_Value(track, "B_MUTE") > 0.5 and 1 or 0},
+    {"trackVolume", string.format("%.6f", reaper.GetMediaTrackInfo_Value(track, "D_VOL") or 0)},
   })
 end)
 

@@ -1,0 +1,11 @@
+{
+  "type": "effect_graph",
+  "id": "graph_dup",
+  "name": "Duplicate Ids",
+  "version": 1,
+  "nodes": [
+    { "id": "delay_1", "type": "delay", "parameters": { "timeMs": 100 } },
+    { "id": "delay_1", "type": "saturation", "parameters": { "amount": 0.2 } }
+  ],
+  "connections": [["input", "delay_1"], ["delay_1", "output"]]
+}

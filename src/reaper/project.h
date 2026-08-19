@@ -16,6 +16,15 @@ struct TrackInfo {
   double pan = 0.0;
   bool mute = false;
   bool solo = false;
+  double peak_l = 0.0;
+  double peak_r = 0.0;
+};
+
+struct MasterInfo {
+  double volume = 1.0;
+  bool mute = false;
+  double peak_l = 0.0;
+  double peak_r = 0.0;
 };
 
 struct TransportInfo {
@@ -29,6 +38,7 @@ std::optional<TrackInfo> rename_track(const std::string& track_id, const std::st
 bool delete_track(const std::string& track_id);
 std::optional<TrackInfo> set_track_volume(const std::string& track_id, double volume);
 std::optional<TrackInfo> set_track_pan(const std::string& track_id, double pan);
+std::optional<double> set_master_volume(double volume);
 std::vector<TrackInfo> list_tracks();
 std::vector<TrackInfo> list_selected_tracks();
 std::optional<TrackInfo> inspect_track_at(int index);
@@ -37,7 +47,8 @@ MediaTrack* find_track_by_id(const std::string& track_id, int* index_out = nullp
 void refresh_reaper_ui();
 double project_length_seconds();
 TransportInfo inspect_transport();
-void transport_play();
+MasterInfo inspect_master();
+void transport_play(std::optional<double> start_seconds = std::nullopt);
 void transport_stop();
 std::optional<double> set_project_tempo(double bpm);
 

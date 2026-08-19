@@ -111,6 +111,7 @@ nlohmann::json inspect_project_state() {
           {"index", send.index},
           {"destTrackId", send.dest_track_id},
           {"destName", send.dest_name},
+          {"destChannel", send.dest_channel},
           {"volume", send.volume},
           {"pan", send.pan},
           {"mute", send.mute},
@@ -145,6 +146,8 @@ nlohmann::json inspect_project_state() {
         {"pan", track.pan},
         {"mute", track.mute},
         {"solo", track.solo},
+        {"peakL", track.peak_l},
+        {"peakR", track.peak_r},
         {"items", std::move(items)},
         {"fx", std::move(fx)},
         {"sends", std::move(sends)},
@@ -195,10 +198,25 @@ nlohmann::json inspect_project_state() {
   }
 
   const TransportInfo transport = inspect_transport();
+  const MasterInfo master = inspect_master();
+  nlohmann::json master_fx = nlohmann::json::array();
+  for (const FxInfo& fx : list_master_fx()) {
+    master_fx.push_back({
+        {"name", fx.name},
+        {"index", fx.index},
+        {"enabled", fx.enabled},
+    });
+  }
   return {
       {"tempo", bpm},
       {"timeSignature", {{"numerator", numerator}, {"denominator", denominator}}},
       {"lengthSeconds", project_length_seconds()},
+      {"master",
+       {{"mute", master.mute},
+        {"volume", master.volume},
+        {"peakL", master.peak_l},
+        {"peakR", master.peak_r},
+        {"fx", std::move(master_fx)}}},
       {"transport",
        {{"playing", transport.playing},
         {"paused", transport.paused},

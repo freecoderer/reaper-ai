@@ -79,21 +79,18 @@ def match_prototype_utterance(utterance: str) -> Action | None:
     creating = any(word in text for word in ("create", "write", "generate", "compose", "make", "만들", "작곡"))
     musical = any(word in text for word in ("melody", "멜로디", "riff", "phrase", "프레이즈"))
     melancholic = any(token in text for token in ("sparse", "melancholic", "minor", "bpm", "sad", "dark"))
-    funky = any(
+    funky_style = any(
         token in text
-        for token in (
-            "steve lacy",
-            "syncopat",
-            "funky",
-            "funk",
-            "guitar",
-            "기타",
-            "싱코",
-            "펑키",
-            "여백",
-        )
+        for token in ("steve lacy", "syncopat", "funky", "funk", "싱코", "펑키")
     )
-    if (creating or funky) and (musical or funky) and (melancholic or funky or musical):
+    guitar_word = any(token in text for token in ("guitar", "기타"))
+    # "guitar" alone is mix/sound language ("make the guitar quieter"). It is not a
+    # first-sound create. Funky guitar needs a style token or an explicit melody word.
+    if creating and musical:
+        return "create"
+    if funky_style and (musical or (creating and guitar_word)):
+        return "create"
+    if creating and melancholic and musical:
         return "create"
     return None
 

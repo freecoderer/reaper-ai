@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from agent.apply_advice import apply_advice
-from agent.mcp.reaper_client import request
+from agent.mcp.reaper_client import APPLY_MASTER_TIMEOUT, request
+from agent.mcp.tools_read import _mix_target_args, _request_mix
 from agent.macros import MACRO_NAMES, expand_macro
 from agent.music_context import resolve_musical_context
 from agent.production import run_production_plan
@@ -21,6 +22,9 @@ from agent.range import (
 from agent.schemas import UnsupportedIntent, parse_production_plan
 from agent.targets import TargetError, parse_target, resolve_target
 from agent.versions import capture_version, restore_version
+from agent.workflow import run_workflow
+from agent.observe import observe_call
+from agent.reliability import require_confirm
 
 RequestFn = Callable[[str, dict[str, Any] | None], dict[str, Any]]
 
@@ -231,6 +235,146 @@ WRITE_TOOLS = [
         },
     },
     {
+        "name": "apply_master",
+        "description": (
+            "Master the mix bus for a delivery target (streaming / dynamic / loud). "
+            "Renders, plans, applies ReaLimit/ReaComp on the master track (not creative "
+            "track FX), renders again, and returns before/after measurements. One undo. "
+            "Canonical: 'Master this for streaming but keep it dynamic.' "
+            "Destructive bulk edit: pass confirm=true after the user agrees. "
+            "dryRun plans without mutating and does not need confirm."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "intent": {
+                    "type": "string",
+                    "enum": ["streaming", "dynamic", "loud"],
+                    "description": "streaming (default) keeps dynamics around -14 LUFS; loud is hotter.",
+                },
+                "keepDynamic": {
+                    "type": "boolean",
+                    "description": "If true, cap gain and skip heavy compression. Default true unless intent is loud.",
+                },
+                "dryRun": {
+                    "type": "boolean",
+                    "description": "Render and return the plan without mutating the master chain.",
+                },
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required to mutate. Describe the change first, then pass true.",
+                },
+                "scope": {"type": "string", "enum": ["entire", "range", "section", "selection"]},
+                "sectionId": {"type": "string"},
+                "sectionType": {"type": "string"},
+                "occurrence": {"type": "integer"},
+                "startSeconds": {"type": "number"},
+                "endSeconds": {"type": "number"},
+                "lengthSeconds": {"type": "number"},
+                "lengthBars": {"type": "number"},
+            },
+        },
+    },
+    {
+        "name": "insert_generated_fx",
+        "description": (
+            "Compile a validated DSP Graph IR to namespaced JSFX and insert it on a track. "
+            "The compiler writes JSFX; never pass JSFX/C++/EEL. "
+            "Use intent=dark_tape_delay for 'Create a dark unstable tape delay', "
+            "or intent=darken_on_kick with source/sourceTrackId for kick-triggered darkening. "
+            "Macros become automatable sliders. One undo restores FX and any sidechain send."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "trackId": {"type": "string", "description": "Stable track_... id."},
+                "target": {
+                    "type": "string",
+                    "description": "Track query such as guitar, last synth, or 두 번째 asdf.",
+                },
+                "intent": {
+                    "type": "string",
+                    "description": "Preset graph: dark_tape_delay / melting_echo / darken_on_kick when graph is omitted.",
+                },
+                "graph": {
+                    "type": "object",
+                    "description": "Typed effect_graph (nodes, connections, macros). No jsfx/eel/cpp fields.",
+                },
+                "sourceTrackId": {
+                    "type": "string",
+                    "description": "Kick/source track_... id when the graph has sidechains.",
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Kick/source track query when the graph has sidechains.",
+                },
+                "occurrence": {
+                    "type": "integer",
+                    "minimum": -1,
+                    "maximum": 32,
+                },
+            },
+        },
+    },
+    {
+        "name": "set_effect_macro",
+        "description": (
+            "Set a generated-effect macro slider (Melt, Instability, Darkness, Feedback, Mix). "
+            "Use after insert_generated_fx. 'Increase instability' maps here. One undo."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "trackId": {"type": "string"},
+                "target": {"type": "string"},
+                "fxId": {"type": "string"},
+                "macro": {
+                    "type": "string",
+                    "description": "Macro/slider name such as Instability or Melt.",
+                },
+                "value": {"type": "number", "description": "Absolute slider value."},
+                "delta": {"type": "number", "minimum": -1, "maximum": 1},
+                "amount": {
+                    "type": "number",
+                    "minimum": 0.01,
+                    "maximum": 1,
+                    "description": "Increase by this fraction of the slider range. Default 0.15.",
+                },
+                "occurrence": {"type": "integer", "minimum": -1, "maximum": 32},
+            },
+            "required": ["macro"],
+        },
+    },
+    {
+        "name": "insert_reactive_fx",
+        "description": (
+            "Insert a kick-triggered generated FX on a target track and route a sidechain send. "
+            "Use for 'Whenever the kick hits, make the guitar temporarily darker.' "
+            "Never emit JSFX/C++/EEL. One undo restores FX and routing."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "trackId": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Affected track, e.g. guitar.",
+                },
+                "sourceTrackId": {"type": "string"},
+                "source": {
+                    "type": "string",
+                    "description": "Sidechain source track, e.g. kick.",
+                },
+                "intent": {
+                    "type": "string",
+                    "description": "Preset graph. Default darken_on_kick.",
+                },
+                "graph": {"type": "object"},
+                "occurrence": {"type": "integer", "minimum": -1, "maximum": 32},
+            },
+        },
+    },
+    {
         "name": "apply_sound",
         "description": "Apply a sound/effect intent through existing apply_sound Command IR.",
         "inputSchema": {
@@ -361,6 +505,7 @@ WRITE_TOOLS = [
             "Use this for 'Create a sparse, melancholic 8-bar melody in A minor at 92 BPM' "
             "and for 'create a melody' / '멜로디 만들어줘' that is not a dream-pop Production IR part. "
             "Routes Music Engine → ReaScript MIDI → C++ verify → play. "
+            "Returns certification flags; audibleOutputConfirmed requires C++ peak meters while playing. "
             "Do not use create_accompaniment. dream-pop role parts still use create_midi_part."
         ),
         "inputSchema": {
@@ -453,6 +598,35 @@ WRITE_TOOLS = [
         },
     },
     {
+        "name": "apply_production_workflow",
+        "description": (
+            "Apply a named production workflow (analyze → section → parts → sound → mix → verify) "
+            "as one undo. Canonical: 'Work this up: add drums and bass that fit this, make the "
+            "guitar dreamy and distant, then verify.' Inspect first with plan_production_workflow. "
+            "dryRun compiles without mutating. Missing source or guitar is an honest gap. "
+            "Not a new C++ Command IR type."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workflow": {
+                    "type": "string",
+                    "description": "Named workflow. Default work_this_up.",
+                },
+                "intents": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Optional Production IR intents instead of a named workflow.",
+                },
+                "plan": {"type": "string"},
+                "dryRun": {
+                    "type": "boolean",
+                    "description": "Compile and return the inspectable plan without mutating REAPER.",
+                },
+            },
+        },
+    },
+    {
         "name": "apply_advice",
         "description": (
             "Explicit Apply of an advisor ProductionPlan, then before/after snapshot "
@@ -513,7 +687,8 @@ WRITE_TOOLS = [
         "description": (
             "Restore tempo/volume/pan from a named logical version through existing Command IR "
             "(one undo). Does not recreate missing tracks, MIDI, or FX. "
-            "Use for 'I like B. Use that.' dryRun compiles without mutating."
+            "Use for 'I like B. Use that.' dryRun compiles without mutating. "
+            "Destructive bulk edit: pass confirm=true after the user agrees."
         ),
         "inputSchema": {
             "type": "object",
@@ -521,6 +696,10 @@ WRITE_TOOLS = [
                 "version": {"type": "string", "description": "Version name or id. Alias: name."},
                 "name": {"type": "string"},
                 "dryRun": {"type": "boolean"},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required to mutate. Describe the change first, then pass true.",
+                },
             },
         },
     },
@@ -662,6 +841,23 @@ def _mcp_snapshot(request_fn: RequestFn, *, attach_analysis: bool = False) -> di
         return snapshot_for_range(request_fn)
     except RangeError as exc:
         raise RuntimeError(str(exc)) from exc
+
+
+def _last_snapshot_track_id(request_fn: RequestFn) -> str:
+    snap = _mcp_snapshot(request_fn)
+    tracks = snap.get("tracks") or []
+    for track in reversed(tracks):
+        track_id = track.get("id") if isinstance(track, dict) else None
+        if isinstance(track_id, str) and track_id.startswith("track_"):
+            return track_id
+    raise RuntimeError("No track is available for generated FX.")
+
+
+def _resolve_generated_track(arguments: dict[str, Any], request_fn: RequestFn) -> str:
+    track_id = _resolve_mcp_track(arguments, request_fn, required=False)
+    if track_id:
+        return track_id
+    return _last_snapshot_track_id(request_fn)
 
 
 def _resolve_mcp_track(
@@ -1140,6 +1336,11 @@ def _restore_project_version(arguments: dict[str, Any], request_fn: RequestFn) -
 
 def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestFn = request) -> dict[str, Any]:
     arguments = arguments or {}
+    return observe_call("write", name, arguments, lambda: _dispatch_write(name, arguments, request_fn))
+
+
+def _dispatch_write(name: str, arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    require_confirm(name, arguments)
     if name == "apply_project_settings":
         return _apply_project_settings(arguments, request_fn)
     if name == "create_track":
@@ -1175,6 +1376,70 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         elif isinstance(dest, str) and dest.strip():
             parameters["destName"] = dest
         return _require(request_fn("apply_mix", parameters), name)
+    if name == "apply_master":
+        parameters = _mix_target_args(arguments)
+        if "intent" in arguments and arguments["intent"] is not None:
+            parameters["intent"] = str(arguments["intent"])
+        if "keepDynamic" in arguments and arguments["keepDynamic"] is not None:
+            parameters["keepDynamic"] = bool(arguments["keepDynamic"])
+        if "dryRun" in arguments and arguments["dryRun"] is not None:
+            parameters["dryRun"] = bool(arguments["dryRun"])
+        return _require(
+            _request_mix(request_fn, "apply_master", parameters, APPLY_MASTER_TIMEOUT),
+            name,
+        )
+    if name == "insert_generated_fx":
+        parameters: dict[str, Any] = {}
+        parameters["trackId"] = _resolve_generated_track(arguments, request_fn)
+        if isinstance(arguments.get("intent"), str) and arguments["intent"].strip():
+            parameters["intent"] = str(arguments["intent"]).strip().lower().replace(" ", "_").replace("-", "_")
+        graph = arguments.get("graph")
+        if isinstance(graph, dict):
+            parameters["graph"] = graph
+        if "intent" not in parameters and "graph" not in parameters:
+            parameters["intent"] = "dark_tape_delay"
+        source_id = _resolve_mcp_track(
+            {"trackId": arguments.get("sourceTrackId"), "target": arguments.get("source")},
+            request_fn,
+            required=False,
+        )
+        if source_id:
+            parameters["sourceTrackId"] = source_id
+        return _require(request_fn("insert_generated_fx", parameters), name)
+    if name == "insert_reactive_fx":
+        parameters = {}
+        parameters["trackId"] = _resolve_generated_track(arguments, request_fn)
+        source_id = _resolve_mcp_track(
+            {"trackId": arguments.get("sourceTrackId"), "target": arguments.get("source")},
+            request_fn,
+            required=True,
+        )
+        if not source_id:
+            raise RuntimeError("insert_reactive_fx.source or sourceTrackId is required.")
+        parameters["sourceTrackId"] = source_id
+        if isinstance(arguments.get("intent"), str) and arguments["intent"].strip():
+            parameters["intent"] = str(arguments["intent"]).strip().lower().replace(" ", "_").replace("-", "_")
+        graph = arguments.get("graph")
+        if isinstance(graph, dict):
+            parameters["graph"] = graph
+        if "intent" not in parameters and "graph" not in parameters:
+            parameters["intent"] = "darken_on_kick"
+        return _require(request_fn("insert_generated_fx", parameters), name)
+    if name == "set_effect_macro":
+        macro = arguments.get("macro")
+        if not isinstance(macro, str) or not macro.strip():
+            raise RuntimeError("set_effect_macro.macro is required.")
+        parameters = {"macro": macro.strip()}
+        parameters["trackId"] = _resolve_generated_track(arguments, request_fn)
+        if isinstance(arguments.get("fxId"), str) and arguments["fxId"].strip():
+            parameters["fxId"] = str(arguments["fxId"]).strip()
+        if "value" in arguments and arguments["value"] is not None:
+            parameters["value"] = float(arguments["value"])
+        elif "delta" in arguments and arguments["delta"] is not None:
+            parameters["delta"] = float(arguments["delta"])
+        elif "amount" in arguments and arguments["amount"] is not None:
+            parameters["amount"] = float(arguments["amount"])
+        return _require(request_fn("set_effect_macro", parameters), name)
     if name == "apply_sound":
         parameters = _copy(arguments, ("intent", "amount", "plugin", "sourceTrackId"))
         track_id = _resolve_mcp_track(arguments, request_fn, required=True)
@@ -1240,6 +1505,20 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         return _melody_tool("melody.replace_range", arguments, request_fn)
     if name == "apply_production_plan":
         return _apply_production_plan(arguments, request_fn)
+    if name == "apply_production_workflow":
+        dry = bool(arguments.get("dryRun", arguments.get("dry_run")))
+        snapshot = _mcp_snapshot(request_fn, attach_analysis=True)
+        try:
+            return run_workflow(
+                snapshot,
+                request_fn,
+                workflow=str(arguments["workflow"]).strip() if isinstance(arguments.get("workflow"), str) else None,
+                intents=arguments.get("intents") if isinstance(arguments.get("intents"), list) else None,
+                plan_label=str(arguments["plan"]).strip() if isinstance(arguments.get("plan"), str) else None,
+                dry_run=dry,
+            )
+        except UnsupportedIntent as exc:
+            raise RuntimeError(str(exc)) from exc
     if name == "apply_advice":
         return _apply_advice(arguments, request_fn)
     if name == "capture_project_version":

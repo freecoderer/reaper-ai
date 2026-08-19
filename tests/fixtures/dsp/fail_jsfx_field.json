@@ -1,0 +1,11 @@
+{
+  "type": "effect_graph",
+  "id": "graph_jsfx",
+  "name": "Sneaky Source",
+  "version": 1,
+  "jsfx": "desc:evil\n@sample spl0=spl0;",
+  "nodes": [
+    { "id": "gain_1", "type": "gain", "parameters": { "gainDb": 0 } }
+  ],
+  "connections": [["input", "gain_1"], ["gain_1", "output"]]
+}

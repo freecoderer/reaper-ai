@@ -59,6 +59,12 @@ enum class CommandType {
   GetSelectedContext,
   GetSectionContext,
   RunReaScript,
+  AnalyzeMix,
+  CompareMix,
+  ApplyMaster,
+  ValidateDspGraph,
+  InsertGeneratedFx,
+  SetEffectMacro,
 };
 
 const char* command_type_name(CommandType type);
@@ -101,6 +107,10 @@ struct SetTrackVolumeParams {
 struct SetTrackPanParams {
   std::string track_id;
   std::optional<double> pan;
+};
+
+struct PlayParams {
+  std::optional<double> start_seconds;
 };
 
 struct CreateMarkerParams {
@@ -332,6 +342,56 @@ struct RunReaScriptParams {
   std::string job_text;
 };
 
+struct MixTargetParams {
+  std::string scope;
+  std::string section_id;
+  std::string section_type;
+  std::optional<int> occurrence;
+  TimeSpec time;
+  std::optional<double> end_seconds;
+};
+
+struct AnalyzeMixParams {
+  MixTargetParams target;
+};
+
+struct CompareMixParams {
+  MixTargetParams a;
+  MixTargetParams b;
+  std::string intent;
+  bool has_a = false;
+  bool has_b = false;
+};
+
+struct ApplyMasterParams {
+  std::string intent;
+  std::optional<bool> keep_dynamic;
+  std::optional<bool> dry_run;
+  MixTargetParams target;
+};
+
+struct ValidateDspGraphParams {
+  nlohmann::json graph = nlohmann::json::object();
+};
+
+struct InsertGeneratedFxParams {
+  std::string track_id;
+  std::string source_track_id;
+  nlohmann::json graph = nlohmann::json::object();
+  std::string intent;
+  std::optional<int> index;
+};
+
+struct SetEffectMacroParams {
+  std::string track_id;
+  std::string fx_id;
+  std::optional<int> index;
+  std::string macro;
+  std::optional<double> value;
+  std::optional<double> delta;
+  std::optional<double> amount;
+};
+
 struct CreateChordProgressionParams {
   std::string track_id;
   std::string track_name;
@@ -357,6 +417,7 @@ struct Command {
   DeleteTrackParams delete_track;
   SetTrackVolumeParams set_track_volume;
   SetTrackPanParams set_track_pan;
+  PlayParams play;
   CreateMarkerParams create_marker;
   DeleteMarkerParams delete_marker;
   CreateRegionParams create_region;
@@ -391,6 +452,12 @@ struct Command {
   GetProjectSnapshotParams get_project_snapshot;
   GetSectionContextParams get_section_context;
   RunReaScriptParams run_reascript;
+  AnalyzeMixParams analyze_mix;
+  CompareMixParams compare_mix;
+  ApplyMasterParams apply_master;
+  ValidateDspGraphParams validate_dsp_graph;
+  InsertGeneratedFxParams insert_generated_fx;
+  SetEffectMacroParams set_effect_macro;
 };
 
 }  // namespace rpos

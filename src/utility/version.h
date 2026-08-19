@@ -8,5 +8,8 @@ inline constexpr unsigned kIpcPort = 19847;
 inline constexpr int kMaxMessageBytes = 1024 * 1024;
 inline constexpr int kExecuteTimeoutMs = 5000;
 inline constexpr int kAnalyzeTimeoutMs = 20000;
+inline constexpr int kRenderTimeoutMs = 120000;
+inline constexpr int kCompareMixTimeoutMs = 180000;
+inline constexpr int kMasterTimeoutMs = 180000;
 
 }  // namespace rpos

@@ -70,8 +70,16 @@ Do **not** “clean these up” as a hidden rewrite of working phases. Promote a
 39. If the loaded DLL has no `run_reascript`, Python may fall back to C++ `insert_midi_note`. E2E requires the Lua path.
 40. First-sound session sidecar (`prototype_melody.json`) is process-adjacent, not stored in the RPP.
 41. Melancholic/funky phrases are authored templates, not a learned model.
-42. `play` is still not an MCP tool; `melody_create` invokes Command IR `play` internally.
-43. JSFX and OSC are unused. That is intentional for this checkpoint.
+42. `play` is still not an MCP tool; `melody_create` invokes Command IR `play` internally (`startSeconds` seek is supported).
+43. DSP Graph IR validates offline (`validate_dsp_graph`). Generated JSFX files under `Effects/reaper_production_os/generated/` remain on disk after undo. OSC is still unused.
+44. `audibleOutputConfirmed` uses instantaneous `Track_GetPeakInfo`, not a Phase 22 render. Headless hosts can skip it with `REAPER_AI_SKIP_AUDIBLE=1`.
+45. Mix LUFS/true-peak in `src/analysis/mix.cpp` is an estimate (K-weighting at 48 kHz, 4× linear true-peak), not a certified BS.1770/ITU meter.
+46. `analyze_mix` / `compare_mix` leave sidecar WAVs in `<resource>/reaper-ai/renders/`. No retention policy yet.
+47. Native render uses action 42230 and temporarily overwrites (then restores) the user's render settings. A modal render dialog would hang until timeout.
+48. Mastering LUFS/true-peak targets use the Phase 22 estimate, not a certified meter. `apply_master` is one plan + one execute + verify, not an infinite auto-loop. ReaLimit/ReaComp parameter names are matched by substring, not a vendor table.
+49. `validate_dsp_graph` never returns JSFX source. `insert_generated_fx` writes the compiler output to the Effects folder; undo removes the FX instance (and Phase 26 sidechain send) but not the `.jsfx` / `.graph.json` sidecar. Expanding dest `I_NCHAN` for the sidechain send may persist after undo.
+50. Phase 27 workflows compile existing Command IR only. Inspect of an unready project returns the envelope with `ready: false` and skips Command IR compile. E2E still mutates the open REAPER project; leftover Guitar tracks are reused rather than duplicated.
+51. Phase 28 observation is process-local (deque of 8) and dies with the MCP/agent process. Confirm is only on MCP `apply_master` / `restore_project_version`; the local loop restore utterance is already an explicit apply. `check_reaper` wraps Command IR `ping` and does not expose ping as an MCP tool.
 
 ## What is not debt
 

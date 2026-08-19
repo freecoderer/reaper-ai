@@ -106,6 +106,18 @@ const char* command_type_name(CommandType type) {
       return "get_section_context";
     case CommandType::RunReaScript:
       return "run_reascript";
+    case CommandType::AnalyzeMix:
+      return "analyze_mix";
+    case CommandType::CompareMix:
+      return "compare_mix";
+    case CommandType::ApplyMaster:
+      return "apply_master";
+    case CommandType::ValidateDspGraph:
+      return "validate_dsp_graph";
+    case CommandType::InsertGeneratedFx:
+      return "insert_generated_fx";
+    case CommandType::SetEffectMacro:
+      return "set_effect_macro";
   }
   return "unknown";
 }
@@ -264,12 +276,31 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   if (name == "run_reascript") {
     return CommandType::RunReaScript;
   }
+  if (name == "analyze_mix") {
+    return CommandType::AnalyzeMix;
+  }
+  if (name == "compare_mix") {
+    return CommandType::CompareMix;
+  }
+  if (name == "apply_master") {
+    return CommandType::ApplyMaster;
+  }
+  if (name == "validate_dsp_graph") {
+    return CommandType::ValidateDspGraph;
+  }
+  if (name == "insert_generated_fx") {
+    return CommandType::InsertGeneratedFx;
+  }
+  if (name == "set_effect_macro") {
+    return CommandType::SetEffectMacro;
+  }
   return std::nullopt;
 }
 
 bool command_forbidden_in_transaction(CommandType type) {
   return type == CommandType::ExecuteTransaction || type == CommandType::Undo ||
-         type == CommandType::Redo;
+         type == CommandType::Redo || type == CommandType::AnalyzeMix ||
+         type == CommandType::CompareMix || type == CommandType::ApplyMaster;
 }
 
 }  // namespace rpos

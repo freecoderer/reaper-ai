@@ -117,7 +117,7 @@ def main() -> int:
         if volume_of(call_read("get_project_snapshot", {"attachAnalysis": False}, request_fn), track_id) != vol_b:
             fail("dry restore changed volume")
 
-        result = call_write("restore_project_version", {"version": "A"}, request_fn)
+        result = call_write("restore_project_version", {"version": "A", "confirm": True}, request_fn)
         restored = bool(result.get("applied"))
         if not restored:
             fail("restore A should apply", result)

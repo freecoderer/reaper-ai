@@ -1,6 +1,6 @@
 # Architecture — Phase 0–16 freeze
 
-**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.24.0  
+**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.31.0  
 **Checkpoint date:** 2026-08-17  
 **Status:** Phase 0–16 frozen. Do not rewrite completed Phase 0–16. Record new work as later phases, CB milestones, or items in [debt.md](debt.md).
 
@@ -77,7 +77,7 @@ MCP must not contain a second compiler, validator, executor, undo stack, or REAP
 | Command IR | `127.0.0.1:19847` | UTF-8 JSON + newline, max 1 MiB |
 | Agent HTTP | `127.0.0.1:19848` | JSON API + static UI |
 
-The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `create_midi_part`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, `run_reascript`, and related heavy commands use 20 s.
+The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `create_midi_part`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, `run_reascript`, `insert_generated_fx`, `set_effect_macro`, and related heavy commands use 20 s. Native mix render (`analyze_mix`) waits 120 s; `compare_mix` / `apply_master` wait 180 s.
 
 Remote Linux MCP must not bind this socket. Windows Tailscale Serve forwards tailnet TCP 19847 to `127.0.0.1:19847`.
 
@@ -91,13 +91,13 @@ Remote Linux MCP must not bind this socket. Windows Tailscale Serve forwards tai
 | IPC | `src/ipc/` | Accept NDJSON, parse, validate, submit, write response |
 | Protocol / Command IR | `src/protocol/`, `src/commands/` | Types, JSON codec, validator, `$N.field` result refs |
 | Executor | `src/executor/` | Queue to main thread; handlers mutate REAPER |
-| REAPER adapters | `src/reaper/` | Tracks, items, MIDI, markers, sections, FX, sends, envelopes, undo |
+| REAPER adapters | `src/reaper/` | Tracks, items, MIDI, markers, sections, FX, sends, envelopes, undo, native render |
 | Timeline | `src/timeline/` | Bar/beat/tick ↔ QN ↔ seconds (PPQ = 960) |
 | Inspector | `src/state/inspector.cpp` | `get_project_state` (now includes `selection`) |
 | Snapshot / context | `src/state/snapshot.cpp`, `src/state/context.cpp` | `get_project_snapshot`, compact `ProjectContext` |
 | Thin MCP adapter | `agent/mcp/` | stdio MCP → existing Command IR only |
 | Analysis attach | `src/state/analyze.cpp` | Resolve selected/id item, run analysis, JSON |
-| MIR (no REAPER) | `src/analysis/` | MIDI/audio onset, groove, harmony heuristics |
+| MIR (no REAPER) | `src/analysis/` | MIDI/audio onset, groove, harmony heuristics, mix WAV (LUFS/peak/spectrum/stereo) |
 | Music theory (no REAPER) | `src/music/` | Pitch, scale, chord, rhythm, progression |
 | Production planners (no REAPER) | `src/production/` | Accompaniment, arrangement, mix, sound, automation |
 | Plugin capabilities (no REAPER) | `src/plugins/` | Name/ident → type/vendor/capability tags |
@@ -123,14 +123,14 @@ Allowlisted types (`src/commands/types.h`):
 
 **Transactions:** `execute_transaction`, `get_history`
 
-**Music / analysis / parts:** `create_chord_progression`, `analyze_source`, `create_accompaniment`, `create_midi_part`, `transform_section`
+**Music / analysis / parts:** `create_chord_progression`, `analyze_source`, `create_accompaniment`, `create_midi_part`, `transform_section`, `analyze_mix`, `compare_mix`, `validate_dsp_graph`, `insert_generated_fx`, `set_effect_macro`
 
-**Mix / FX / sound / automation:** `apply_mix`, `get_installed_plugins`, `get_fx_chain`, `get_fx_parameters`, `insert_fx`, `remove_fx`, `enable_fx`, `disable_fx`, `set_fx_parameter`, `apply_sound`, `get_automation`, `add_automation_point`, `apply_effect_automation`
+**Mix / FX / sound / automation:** `apply_mix`, `apply_master`, `get_installed_plugins`, `get_fx_chain`, `get_fx_parameters`, `insert_fx`, `remove_fx`, `enable_fx`, `disable_fx`, `set_fx_parameter`, `apply_sound`, `get_automation`, `add_automation_point`, `apply_effect_automation`
 
 Rules:
 
 - Unknown types → `UNKNOWN_COMMAND`.
-- Nested `execute_transaction` may not contain `undo`, `redo`, or another `execute_transaction`.
+- Nested `execute_transaction` may not contain `undo`, `redo`, another `execute_transaction`, `analyze_mix`, `compare_mix`, or `apply_master`.
 - Nested commands may use `$0.trackId`-style refs resolved after earlier results.
 - Mutations wrap REAPER undo blocks (`AI: …`). One logical transaction is one undo.
 - IDs are stable prefixes (`track_`, `item_`, `section_`, `note_`, …) derived from REAPER GUIDs where available, not list indices.
@@ -142,7 +142,7 @@ Rules:
 
 Allowlisted intents (`agent/schemas.py`) compile only to this Command IR subset (`agent/compiler.py`):
 
-`set_tempo`, `create_track`, `rename_track`, `create_section`, `update_section`, `create_chord_progression`, `create_accompaniment`, `create_midi_part`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `set_track_volume`, `undo`, `redo`
+`set_tempo`, `create_track`, `rename_track`, `create_section`, `update_section`, `create_chord_progression`, `create_accompaniment`, `create_midi_part`, `transform_section`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `insert_generated_fx`, `set_effect_macro`, `set_track_volume`, `undo`, `redo`
 
 Planning order:
 
@@ -193,6 +193,10 @@ Full note lists stay on the snapshot / `get_midi_notes`. Compact `ProjectContext
 | `create_midi_part` | `src/production/midi_part.*` | key/mode/style policy; no source item |
 | `transform_section` | `src/production/arrangement.*` | section range + live MIDI |
 | `apply_mix` | `src/production/mixing.*` | tracks, stock EQ/comp/reverb/send |
+| `apply_master` | `src/production/mastering.*` | mix analysis + master-bus ReaLimit/ReaComp |
+| `validate_dsp_graph` | `src/dsp/graph.*` | typed DSP Graph IR; reject invalid; never emit JSFX |
+| `insert_generated_fx` | `src/dsp/jsfx.*` | graph/intent → namespaced JSFX file + TrackFX insert; sidechain graphs also create a send |
+| `set_effect_macro` | generated sliders | Melt / Instability / Darkness / Feedback / Mix |
 | `apply_sound` | `src/production/sound_design.*` | installed plugins by capability + param roles |
 | `apply_effect_automation` | `src/production/automation.*` | section/time range + wet/feedback roles |
 
@@ -232,7 +236,7 @@ Context is process-local. It is not persisted in the REAPER project. `last_track
 | Kind | How | REAPER |
 |---|---|---|
 | Protocol + C++ unit | `ctest --test-dir build` | No |
-| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_range.py`, `test_targets.py`, `test_macros.py`, `test_advisor.py`, `test_apply_advice.py`, `test_versions.py`, `test_frontend_api.py`, `test_mcp.py`, `test_hermes_profile.py`, `test_linux_deploy.py` | No |
+| Agent / frontend / MCP unit | `python tests/unit/test_agent.py`, `test_range.py`, `test_targets.py`, `test_macros.py`, `test_advisor.py`, `test_apply_advice.py`, `test_versions.py`, `test_frontend_api.py`, `test_mcp.py`, `test_workflow.py`, `test_reliability.py`, `test_hermes_profile.py`, `test_linux_deploy.py` | No |
 | E2E | `tests/e2e/*.py` or `scripts/linux/e2e.sh` | Yes, extension loaded |
 
 E2E mutates the **currently open** project and relies on undo for cleanup. Occurrence indexes (`chorus` #2) are global to that project.
@@ -255,6 +259,15 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 **Action (Phase 20):** `apply_advice` (explicit Apply of a suggestion ProductionPlan; before/after snapshot verification; one undo)  
 **Read (Phase 21):** `list_project_versions`, `diff_project_versions`  
 **Action (Phase 21):** `capture_project_version` (sidecar only), `restore_project_version` (tempo/volume/pan; one undo; not Git)
+**Read (Phase 22):** `analyze_mix`, `compare_mix`
+**Action (Phase 23):** `apply_master` (master-bus streaming/dynamic/loud; one undo)
+**Read (Phase 24):** `validate_dsp_graph` (offline DSP Graph IR; never emits JSFX)
+**Action (Phase 25):** `insert_generated_fx`, `set_effect_macro` (compiler-written JSFX; never LLM source)  
+**Action (Phase 26):** `insert_reactive_fx` (MCP wrapper) → Command IR `insert_generated_fx` with `sourceTrackId` (sidechain send + generated FX; one undo)
+**Read (Phase 27):** `plan_production_workflow` (inspectable named workflow; never mutates)
+**Action (Phase 27):** `apply_production_workflow` (analyze → section → parts → sound → mix → verify; one undo; not a new C++ type)
+**Read (Phase 28):** `check_reaper` (Command IR `ping`; honest `REAPER_DISCONNECTED`), `get_last_observation` (process-local)
+**Action (Phase 28):** `apply_master` / `restore_project_version` require `confirm=true` to mutate (`dryRun` exempt). Not a new C++ type.
 
 `create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write remain unimplemented; tools must report the gap rather than using GUI fallback.
 
@@ -268,9 +281,9 @@ The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The defau
 
 Frozen: Phases 0–16 (control path through effect automation).
 
-Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`, CB-02 `update_section` and authoring ranges, CB-03 TargetResolver + musical context, CB-04 production macros (`apply_production_plan`), Phase 19 read-only advisor (`advise_project`), Phase 20 advice apply/verify/undo (`apply_advice`), Phase 21 named logical versions (`capture_project_version` / `restore_project_version`). Architecture + dogfooding checkpoint (first audible melody via Music Engine + ReaScript + C++ verify) is the current pause point. It is not a numbered phase.
+Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`, CB-02 `update_section` and authoring ranges, CB-03 TargetResolver + musical context, CB-04 production macros (`apply_production_plan`), Phase 19 read-only advisor (`advise_project`), Phase 20 advice apply/verify/undo (`apply_advice`), Phase 21 named logical versions (`capture_project_version` / `restore_project_version`), first-sound dogfood, Phase 22 native render + mix analysis (`analyze_mix` / `compare_mix`), Phase 23 mastering MVP (`apply_master`), Phase 24 DSP Graph IR validation (`validate_dsp_graph`), Phase 25 generated JSFX insert (`insert_generated_fx` / `set_effect_macro`), Phase 26 audio-reactive generated FX (`insert_generated_fx` + sidechain send / MCP `insert_reactive_fx`), Phase 27 production workflows (`plan_production_workflow` / `apply_production_workflow`), Phase 28 reliability (`check_reaper` / confirm gates / `get_last_observation`).
 
-Not started: render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
+Personal Production OS 1.0 is the current numbered surface. This PLAN has no Phase 29.
 
 Do not implement those as hidden refactors of Phase 0–16.
 
@@ -288,10 +301,59 @@ Hermes
   → C++ run_reascript (job payload over IPC)
   → Lua Scripts/reaper_ai/write_midi.lua
   → C++ verify (get_project_state / get_midi_notes)
-  → C++ play (OnPlayButton / native transport)
+  → C++ play (SetEditCurPos + OnPlayButton)
+  → C++ peak meters (Track_GetPeakInfo) while playing
 ```
 
-C++ does not compose the melody and does not insert those notes on the happy path. ReaScript mutates MIDI. If `run_reascript` is missing (old DLL), Python may fall back to `insert_midi_note` (documented debt). JSFX and OSC are not used.
+C++ does not compose the melody and does not insert those notes on the happy path. ReaScript mutates MIDI and prepares the track for playback (unmute, volume, cursor). If `run_reascript` is missing (old DLL), Python may fall back to `insert_midi_note` (documented debt). JSFX and OSC are not used.
+
+First-sound reports `certification` flags. `audibleOutputConfirmed` requires observed peak meters, not only MIDI presence.
 
 Canonical dogfood: [docs/first-sound.md](first-sound.md).
+
+## 15. Phase 22 — Render + Mix Analysis
+
+Measurement loop: native REAPER render (`Main_OnCommand` 42230 with saved/restored render settings) → WAV under `reaper-ai/renders/` → C++ `src/analysis/mix.cpp` (LUFS estimate, peak, spectrum, stereo, dynamics) → `analyze_mix` / `compare_mix`.
+
+Canonical: “Make the chorus feel bigger than the verse” is evaluated with `compare_mix` `a=verse` `b=chorus` `intent=bigger`. Failed/silent analysis is an error. This does not auto-mix or master.
+
+MCP 0.25.0 exposes the two read tools. C++ stays 0.18.0.
+
+## 16. Phase 23 — Mastering MVP
+
+Loop: native render → mix analysis → deterministic `src/production/mastering.cpp` plan → master-track ReaLimit (optional ReaComp / master volume) in one undo → render again → verify.
+
+Canonical: “Master this for streaming but keep it dynamic.” MCP `apply_master` (0.26.0). C++ stays 0.18.0. Not universal mastering intelligence; not Phase 24 DSP.
+
+## 17. Phase 24 — DSP Graph IR + Validation
+
+Offline typed graph in `src/dsp/graph.cpp`. Command IR / MCP `validate_dsp_graph` (0.27.0). C++ stays 0.18.0.
+
+Whitelist, connections, cycles (delay/feedback/chorus/pitch_modulation may close a loop), feedback ≤ 0.95, delay ≤ 2 s, macro targets, no executable `jsfx`/`eel`/`cpp` fields. Result always has `emittedJsfx: false`. Invalid graphs are `DSP_GRAPH_INVALID`.
+
+Does not insert FX into REAPER. Does not emit JSFX. Phase 25 compiles and inserts.
+
+## 18. Phase 25 — JSFX Custom Effect Synthesis
+
+Pipeline: Production IR `InsertGeneratedFX` / `SetEffectMacro` → Command IR `insert_generated_fx` / `set_effect_macro` → `src/dsp/jsfx.cpp` compiler → `{resource}/Effects/reaper_production_os/generated/<slug>.jsfx` + graph sidecar → `TrackFX_AddByName`.
+
+Canonical: “Create a dark unstable tape delay.” Preset `dark_tape_delay` / `melting_echo`. Macros: Melt, Instability, Darkness, Feedback, Mix. “Increase instability” is `SetEffectMacro`. One undo restores FX/macro state. Command results include `emittedJsfx: true` and `sourceHash` but never JSFX source text. MCP 0.28.0. C++ stays 0.18.0.
+
+## 19. Phase 26 — Audio-Reactive Generated Effects
+
+Pipeline: Production IR `InsertReactiveFX` → Command IR `insert_generated_fx` with `sourceTrackId` → compiler extra `in_pin:sidechain` → `ensure_sidechain_send` (dest channels 3/4, `I_DSTCHAN=2`) + JSFX insert in one undo (`AI: Insert reactive FX`).
+
+Canonical: “Whenever the kick hits, make the guitar temporarily darker.” / “Darken the guitar briefly whenever the kick hits.” Preset `darken_on_kick`. Envelope follower on the sidechain modulates lowpass cutoff (negative depth). MCP `insert_reactive_fx` (0.29.0). C++ stays 0.18.0. Results never include JSFX source. Missing `sourceTrackId` is `VALIDATION_ERROR`.
+
+## 20. Phase 27 — Natural Language Production Workflows
+
+Pipeline: named workflow `work_this_up` → inspectable envelope (goal / constraints / steps / expectedChanges / risk / verification) → existing Production IR (`CreateSection` if no Verse, `CreateAccompaniment` drums+bass, `MakeDreamier`, `MoveInstrumentBackward`) → one `execute_transaction` → snapshot digest verify.
+
+Canonical: “Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify.” Inspect: “Show me a plan to work this up.” MCP `plan_production_workflow` then `apply_production_workflow` (0.30.0). C++ stays 0.18.0. Missing source is `NO_SOURCE`; missing guitar is `TRACK_NOT_FOUND`. Inspect may return `ready: false`. One undo restores writes. Not a new Command IR type.
+
+## 21. Phase 28 — Reliability / Personal Production OS 1.0
+
+Honest failure over fake success. MCP `check_reaper` wraps Command IR `ping` and returns `connected: false` + `REAPER_DISCONNECTED` when the extension is unreachable — it never invents tracks. Destructive bulk MCP writes `apply_master` and `restore_project_version` require `confirm=true` (or `dryRun`); otherwise `CONFIRM_REQUIRED` and no write. `get_last_observation` is process-local (tool, plan, Command IR, verification, error, `latencyMs`, `mutated`). Loop utterance “Check whether REAPER is connected.” / `리퍼 연결 확인` uses the same path. Local-loop “I like B. Use that.” stays an explicit restore without a second MCP confirm flag. Time-signature write remains `CAPABILITY_GAP`. MCP 0.31.0. C++ stays 0.18.0. Not a new Command IR type. `ping` / `get_project_state` / `execute_transaction` stay off the Hermes tool list.
+
+Natural Language REAPER OS 1.0 is judged by whether a normal production intention can be safely resolved, executed, verified, and undone.
 
