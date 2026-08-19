@@ -68,6 +68,7 @@ tests=(
   tests/e2e/test_reactive_fx.py
   tests/e2e/test_workflow.py
   tests/e2e/test_reliability.py
+  tests/e2e/test_plugin_install.py
 )
 
 failed=0

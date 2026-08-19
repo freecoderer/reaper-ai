@@ -56,8 +56,8 @@ def main() -> int:
     wait_for_server("127.0.0.1", 19847, seconds=10)
     with ReaperClient() as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.18.0":
-            fail("extension version should be 0.18.0", ping)
+        if ping.get("version") != "0.19.0":
+            fail("extension version should be 0.19.0", ping)
         require(client.request("stop"), "stop")
         baseline = require(client.request("get_project_state"), "baseline")
         baseline_tracks = track_ids(baseline)

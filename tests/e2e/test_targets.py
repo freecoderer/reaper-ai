@@ -56,8 +56,8 @@ def main() -> int:
             return client.request(command_type, parameters)
 
     ping = require(request_fn("ping"), "ping")
-    if ping.get("version") != "0.18.0":
-        fail("extension version should be 0.18.0", ping)
+    if ping.get("version") != "0.19.0":
+        fail("extension version should be 0.19.0", ping)
 
     created: list[str] = []
     try:

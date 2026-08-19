@@ -178,7 +178,8 @@ Chorus-vs-verse loudness is `compare_mix` (MCP 0.25.0+), not MIDI velocity guess
 Streaming mastering is `apply_master` (MCP 0.26.0+), not `apply_mix` and not invented LUFS.
 Custom DSP graphs are `validate_dsp_graph` then `insert_generated_fx` (MCP 0.28.0+). Kick-triggered / sidechain generated FX is `insert_reactive_fx` (MCP 0.29.0+). Never emit JSFX/C++/EEL.
 Working this idea up (drums+bass that fit, dreamy distant guitar, verify) is `plan_production_workflow` then `apply_production_workflow` (MCP 0.30.0+), not a chain of raw write tools.
-Connectivity is `check_reaper` (MCP 0.31.0+). If connected is false, REAPER is unreachable — do not invent a session. `apply_master` and `restore_project_version` need `confirm=true` after you describe the change (`dryRun` exempt). `get_last_observation` is the last production turn record.
+Connectivity is `check_reaper` (MCP 0.31.0+). If connected is false, REAPER is unreachable — do not invent a session. `apply_master`, `restore_project_version`, and `install_plugin` need `confirm=true` after you describe the change (`dryRun` exempt). `get_last_observation` is the last production turn record.
+If a needed plugin is not installed, call `list_plugin_allowlist` then `install_plugin` with `confirm=true`. Missing inbox files download only from the allowlist's pinned https URL after sha256 check. Do not search the web for VSTs. Do not click the FX browser. Do not pass `url`/`query` from the agent.
 Source-free dream_pop parts still use `create_midi_part` on extension 0.17.0+. If that
 fails with `Unknown command type: create_midi_part`, the loaded REAPER
 plugin is older than the MCP tools — do not substitute

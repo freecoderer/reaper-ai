@@ -60,15 +60,15 @@ def main() -> int:
     with ReaperClient(host, port, timeout=25.0) as client:
         ping = client.request("ping")
     result = require(ping, "ping")
-    if result.get("version") != "0.18.0":
-        fail("C++ ping version must stay 0.18.0", ping)
+    if result.get("version") != "0.19.0":
+        fail("C++ ping version must be 0.19.0", ping)
     if result.get("ok") is not True:
         fail("ping ok", ping)
 
     status = call_read("check_reaper", {}, request_fn)
     if status.get("connected") is not True:
         fail("check_reaper should be connected", status)
-    if status.get("version") != "0.18.0":
+    if status.get("version") != "0.19.0":
         fail("check_reaper version", status)
     if status.get("readOnly") is not True or status.get("mutated") is True:
         fail("check_reaper is read-only", status)

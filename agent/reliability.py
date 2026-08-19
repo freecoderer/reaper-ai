@@ -21,6 +21,10 @@ DESTRUCTIVE_BULK = {
         "Writes stored tempo/volume/pan across matching tracks. One undo restores. "
         "Missing tracks/MIDI/FX are not recreated."
     ),
+    "install_plugin": (
+        "Copies an allowlisted plugin onto this REAPER machine (inbox or pinned https+sha256). "
+        "Not undoable via REAPER undo. Does not search the web or click the FX browser."
+    ),
 }
 
 _CHECK = re.compile(

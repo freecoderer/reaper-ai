@@ -1123,6 +1123,37 @@ int main() {
     CHECK(!validate_command(decoded.command).ok);
   }
 
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_allow","command":{"type":"get_plugin_allowlist"}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.type == rpos::CommandType::GetPluginAllowlist);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_inst","command":{"type":"install_plugin","parameters":{"id":"allowlist_passthrough","dryRun":true}}})");
+    CHECK(decoded.ok);
+    CHECK(validate_command(decoded.command).ok);
+    CHECK(decoded.command.install_plugin.id == "allowlist_passthrough");
+    CHECK(decoded.command.install_plugin.dry_run);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_insturl","command":{"type":"install_plugin","parameters":{"id":"x","url":"https://example.com/a.jsfx"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_instq","command":{"type":"install_plugin","parameters":{"id":"x","query":"serum"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
   std::printf("protocol_tests: ok\n");
   return 0;
 }

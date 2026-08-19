@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(reaper_production_os VERSION 0.18.0 LANGUAGES CXX)
+project(reaper_production_os VERSION 0.19.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,12 +75,18 @@ add_library(reaper_os_protocol STATIC
   src/production/sound_design.cpp
   src/production/automation.cpp
   src/plugins/capabilities.cpp
+  src/plugins/install.cpp
+  src/plugins/download.cpp
+  src/utility/sha256.cpp
   src/dsp/graph.cpp
   src/dsp/jsfx.cpp
   src/state/context.cpp
 )
 target_include_directories(reaper_os_protocol PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(reaper_os_protocol PUBLIC nlohmann_json::nlohmann_json)
+if(WIN32)
+  target_link_libraries(reaper_os_protocol PUBLIC winhttp)
+endif()
 target_compile_definitions(reaper_os_protocol PUBLIC RPOS_VERSION="${PROJECT_VERSION}")
 
 add_library(reaper_production_os SHARED
@@ -293,6 +299,15 @@ if(MSVC)
   target_compile_options(plugin_tests PRIVATE /W3 /EHsc /utf-8)
 endif()
 add_test(NAME plugin_tests COMMAND plugin_tests)
+
+add_executable(plugin_install_tests tests/unit/test_plugin_install.cpp)
+target_link_libraries(plugin_install_tests PRIVATE reaper_os_protocol)
+if(MSVC)
+  set_property(TARGET plugin_install_tests PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_compile_options(plugin_install_tests PRIVATE /W3 /EHsc /utf-8)
+endif()
+add_test(NAME plugin_install_tests COMMAND plugin_install_tests)
 
 add_executable(sound_design_tests tests/unit/test_sound_design.cpp)
 target_link_libraries(sound_design_tests PRIVATE reaper_os_protocol)

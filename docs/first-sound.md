@@ -26,7 +26,7 @@ Confirm:
 
 1. REAPER is open with a project (empty is fine). Speakers/headphones on. Master not muted.
 2. Console shows `reaper_production_os: loaded`.
-3. `python clients/cli/reaper_cmd.py ping` on Windows returns version `0.18.0`.
+3. `python clients/cli/reaper_cmd.py ping` on Windows returns version `0.19.0`.
 4. Hermes is using the **`reaper` profile**, not the Telegram personal profile.
 
 ## Where to type

@@ -65,6 +65,8 @@ enum class CommandType {
   ValidateDspGraph,
   InsertGeneratedFx,
   SetEffectMacro,
+  GetPluginAllowlist,
+  InstallPlugin,
 };
 
 const char* command_type_name(CommandType type);
@@ -392,6 +394,17 @@ struct SetEffectMacroParams {
   std::optional<double> amount;
 };
 
+struct GetPluginAllowlistParams {};
+
+struct InstallPluginParams {
+  std::string id;
+  std::string file_name;
+  std::string source;
+  std::string url;
+  std::string query;
+  bool dry_run = false;
+};
+
 struct CreateChordProgressionParams {
   std::string track_id;
   std::string track_name;
@@ -458,6 +471,8 @@ struct Command {
   ValidateDspGraphParams validate_dsp_graph;
   InsertGeneratedFxParams insert_generated_fx;
   SetEffectMacroParams set_effect_macro;
+  GetPluginAllowlistParams get_plugin_allowlist;
+  InstallPluginParams install_plugin;
 };
 
 }  // namespace rpos

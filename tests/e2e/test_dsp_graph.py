@@ -74,8 +74,8 @@ def main() -> int:
 
     with ReaperClient(timeout=8.0) as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.18.0":
-            fail("extension version should be 0.18.0", ping)
+        if ping.get("version") != "0.19.0":
+            fail("extension version should be 0.19.0", ping)
 
         melting = require(
             client.request("validate_dsp_graph", {"graph": load_fixture("pass_melting_echo.json")}),

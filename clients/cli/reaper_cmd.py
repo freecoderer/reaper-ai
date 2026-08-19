@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             "insert_generated_fx",
             "set_effect_macro",
             "insert_reactive_fx",
+            "get_plugin_allowlist",
+            "install_plugin",
         ],
     )
     parser.add_argument("args", nargs="*", help="command arguments (name, trackId, values)")
@@ -458,6 +460,17 @@ def main(argv: list[str] | None = None) -> int:
             parameters = {"trackId": extra[0], "macro": extra[1]}
         else:
             parser.error("set_effect_macro requires JSON or trackId macro [amount]")
+    elif parsed.type == "get_plugin_allowlist":
+        parameters = None
+    elif parsed.type == "install_plugin":
+        if extra and extra[0].startswith("{"):
+            parameters = json.loads(extra[0])
+        elif extra:
+            parameters = {"id": extra[0]}
+            if len(extra) > 1:
+                parameters["fileName"] = extra[1]
+        else:
+            parser.error("install_plugin requires id or JSON")
 
     timeout = 25.0 if parsed.type in {
         "analyze_source",
@@ -475,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
         "insert_generated_fx",
         "set_effect_macro",
         "insert_reactive_fx",
+        "get_plugin_allowlist",
+        "install_plugin",
     } else 6.0
     if parsed.type == "analyze_mix":
         timeout = 130.0
@@ -482,6 +497,8 @@ def main(argv: list[str] | None = None) -> int:
         timeout = 190.0
     elif parsed.type == "apply_master":
         timeout = 190.0
+    elif parsed.type == "install_plugin":
+        timeout = 120.0
     with ReaperClient(parsed.host, parsed.port, timeout=timeout) as client:
         response = client.request(parsed.type, parameters)
     json.dump(response, sys.stdout, indent=2, ensure_ascii=False)

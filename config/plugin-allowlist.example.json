@@ -1,0 +1,10 @@
+{
+  "plugins": [
+    {
+      "id": "allowlist_passthrough",
+      "fileName": "allowlist_passthrough.jsfx",
+      "kind": "jsfx",
+      "comment": "Drop the file in reaper-ai/plugin-inbox, or pin url+sha256 so install_plugin can fetch it."
+    }
+  ]
+}

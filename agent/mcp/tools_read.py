@@ -277,6 +277,14 @@ READ_TOOLS = [
         ),
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "list_plugin_allowlist",
+        "description": (
+            "Read the Windows plugin allowlist and inbox status. "
+            "Does not search the web. Missing allowlist returns exists=false and an empty list."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -462,4 +470,6 @@ def _dispatch_read(name: str, arguments: dict[str, Any], request_fn: RequestFn) 
         return check_reaper_status(request_fn)
     if name == "get_last_observation":
         return {"observation": last_observation(), "readOnly": True, "mutated": False}
+    if name == "list_plugin_allowlist":
+        return _require(request_fn("get_plugin_allowlist", None), name)
     raise RuntimeError(f"Unknown read tool: {name}")

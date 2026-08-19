@@ -50,6 +50,7 @@
 #define REAPERAPI_WANT_guidToString
 #define REAPERAPI_WANT_InsertTrackAtIndex
 #define REAPERAPI_WANT_Main_OnCommand
+#define REAPERAPI_WANT_NamedCommandLookup
 #define REAPERAPI_WANT_MIDI_CountEvts
 #define REAPERAPI_WANT_MIDI_DeleteNote
 #define REAPERAPI_WANT_MIDI_GetNote

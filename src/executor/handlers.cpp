@@ -7,6 +7,9 @@
 #include "music/progression.h"
 #include "music/scale.h"
 #include "plugins/capabilities.h"
+#include "plugins/download.h"
+#include "plugins/install.h"
+#include "utility/sha256.h"
 #include "production/accompaniment.h"
 #include "production/arrangement.h"
 #include "production/midi_part.h"
@@ -43,6 +46,7 @@
 #include <reaper_plugin_functions.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -145,11 +149,18 @@ Response item_missing_or_not_midi(const std::string& request_id, const std::stri
 }
 
 Response handle_ping(const Command& command) {
-  return make_ok(command.request_id, {
+  nlohmann::json result = {
       {"ok", true},
       {"extension", kExtensionName},
       {"version", kExtensionVersion},
-  });
+  };
+  if (GetResourcePath) {
+    const char* resource = GetResourcePath();
+    if (resource && resource[0]) {
+      result["resourcePath"] = resource;
+    }
+  }
+  return make_ok(command.request_id, result);
 }
 
 Response handle_create_track(const Command& command) {
@@ -3611,6 +3622,195 @@ Response handle_set_effect_macro(const Command& command) {
   return make_ok(command.request_id, std::move(result));
 }
 
+bool plugin_visible_in_registry(const PluginAllowlistEntry& entry) {
+  if (find_installed_plugin("", "", entry.file_name)) {
+    return true;
+  }
+  const std::string stem = std::filesystem::path(entry.file_name).stem().string();
+  return static_cast<bool>(find_installed_plugin("", "", stem));
+}
+
+void refresh_plugin_registry(nlohmann::json* result) {
+  if (EnumInstalledFX) {
+    const char* name = nullptr;
+    const char* ident = nullptr;
+    EnumInstalledFX(-1, &name, &ident);
+    (*result)["rescanned"] = true;
+  } else {
+    (*result)["rescanned"] = false;
+  }
+  if (NamedCommandLookup && Main_OnCommand) {
+    const int cmd = NamedCommandLookup("_SWS_RESCANFX");
+    if (cmd > 0) {
+      Main_OnCommand(cmd, 0);
+      (*result)["namedScan"] = "_SWS_RESCANFX";
+    }
+  }
+}
+
+std::filesystem::path require_resource_path(const Command& command, Response* error) {
+  if (!GetResourcePath) {
+    *error = make_error(command.request_id, kErrorReaperApi, "GetResourcePath is unavailable.");
+    return {};
+  }
+  const char* resource = GetResourcePath();
+  if (!resource || !resource[0]) {
+    *error = make_error(command.request_id, kErrorReaperApi, "GetResourcePath returned empty.");
+    return {};
+  }
+  return std::filesystem::path(resource);
+}
+
+Response handle_get_plugin_allowlist(const Command& command) {
+  Response error;
+  const auto resource = require_resource_path(command, &error);
+  if (resource.empty()) {
+    return error;
+  }
+  const auto allowlist_file = plugin_allowlist_path(resource);
+  const auto inbox = plugin_inbox_dir(resource);
+  std::error_code ec;
+  std::filesystem::create_directories(inbox, ec);
+  nlohmann::json result = {
+      {"allowlistPath", allowlist_file.string()},
+      {"inboxDir", inbox.string()},
+      {"exists", std::filesystem::exists(allowlist_file)},
+      {"plugins", nlohmann::json::array()},
+  };
+  if (!std::filesystem::exists(allowlist_file)) {
+    result["message"] = "Allowlist is missing. Copy config/plugin-allowlist.example.json to allowlistPath.";
+    return make_ok(command.request_id, std::move(result));
+  }
+  PluginAllowlist list;
+  std::string parse_error;
+  if (!load_plugin_allowlist(allowlist_file, &list, &parse_error)) {
+    return make_error(command.request_id, kErrorValidation, parse_error);
+  }
+  for (const auto& entry : list.entries) {
+    const auto inbox_file = inbox / entry.file_name;
+    const auto dest = plugin_dest_dir(resource, entry.kind) / entry.file_name;
+    result["plugins"].push_back(allowlist_entry_status_json(
+        entry, std::filesystem::exists(inbox_file), std::filesystem::exists(dest),
+        plugin_visible_in_registry(entry)));
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
+Response handle_install_plugin(const Command& command) {
+  const InstallPluginParams& params = command.install_plugin;
+  std::string source = params.source;
+  for (char& c : source) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  if (source == "reapack") {
+    return make_error(command.request_id, kErrorCapabilityGap,
+                      "CAPABILITY_GAP: ReaPack has no install-by-package-id API. Pin a .jsfx/.vst3/.dll on the allowlist.");
+  }
+
+  Response error;
+  const auto resource = require_resource_path(command, &error);
+  if (resource.empty()) {
+    return error;
+  }
+  const auto allowlist_file = plugin_allowlist_path(resource);
+  const auto inbox = plugin_inbox_dir(resource);
+  std::error_code ec;
+  std::filesystem::create_directories(inbox, ec);
+
+  PluginAllowlist list;
+  std::string parse_error;
+  if (!std::filesystem::exists(allowlist_file)) {
+    return make_error(command.request_id, kErrorFileNotFound,
+                      "Allowlist is missing at " + allowlist_file.string() + ".");
+  }
+  if (!load_plugin_allowlist(allowlist_file, &list, &parse_error)) {
+    return make_error(command.request_id, kErrorValidation, parse_error);
+  }
+  const PluginAllowlistEntry* entry = find_allowlist_entry(list, params.id, params.file_name);
+  if (!entry) {
+    return make_error(command.request_id, kErrorPluginNotFound,
+                      "Plugin is not on the Windows allowlist. Add id/fileName/url/sha256; this OS does not search the web.");
+  }
+  if (entry->source == "reapack") {
+    return make_error(command.request_id, kErrorCapabilityGap,
+                      "CAPABILITY_GAP: ReaPack has no install-by-package-id API.");
+  }
+
+  const auto inbox_file = inbox / entry->file_name;
+  const auto dest = plugin_dest_dir(resource, entry->kind) / entry->file_name;
+  const bool inbox_present = std::filesystem::exists(inbox_file);
+  const bool can_download = !entry->url.empty();
+  nlohmann::json result = {
+      {"id", entry->id},
+      {"fileName", entry->file_name},
+      {"kind", entry->kind},
+      {"inboxPath", inbox_file.string()},
+      {"destPath", dest.string()},
+      {"dryRun", params.dry_run},
+      {"wouldDownload", !inbox_present && can_download},
+      {"undoable", false},
+  };
+  if (params.dry_run) {
+    result["installed"] = std::filesystem::exists(dest);
+    result["visible"] = plugin_visible_in_registry(*entry);
+    return make_ok(command.request_id, std::move(result));
+  }
+
+  if (!inbox_present) {
+    if (!can_download) {
+      return make_error(command.request_id, kErrorFileNotFound,
+                        "Inbox file is missing and the allowlist has no pinned https url+sha256 for " +
+                            entry->id + ".");
+    }
+    std::string download_error;
+    if (!download_https_file(entry->url, inbox_file, kMaxPluginDownloadBytes, &download_error)) {
+      return make_error(command.request_id, kErrorCapabilityGap,
+                        std::string("CAPABILITY_GAP: pinned download failed: ") + download_error);
+    }
+    result["downloaded"] = true;
+  } else {
+    result["downloaded"] = false;
+  }
+
+  if (!entry->sha256.empty()) {
+    std::string hash_error;
+    const std::string got = sha256_hex_file(inbox_file, &hash_error);
+    if (got.empty()) {
+      return make_error(command.request_id, kErrorValidation, hash_error);
+    }
+    if (!sha256_hex_equal(got, entry->sha256)) {
+      return make_error(command.request_id, kErrorValidation,
+                        "sha256 mismatch for " + entry->file_name + ".");
+    }
+    result["sha256"] = got;
+  }
+
+  std::string copy_error;
+  if (!copy_plugin_file(inbox_file, dest, &copy_error)) {
+    return make_error(command.request_id, kErrorReaperApi, copy_error);
+  }
+  result["copied"] = true;
+
+  bool path_changed = false;
+  if (entry->kind != "jsfx") {
+    std::string path_error;
+    ensure_vst_search_path(resource, plugin_dest_dir(resource, entry->kind), &path_changed, &path_error);
+    result["vstPathUpdated"] = path_changed;
+    if (!path_error.empty()) {
+      result["vstPathNote"] = path_error;
+    }
+  }
+  refresh_plugin_registry(&result);
+  result["visible"] = plugin_visible_in_registry(*entry);
+  result["installed"] = true;
+  result["needsRestart"] = !result["visible"].get<bool>() && entry->kind != "jsfx";
+  if (!result["visible"].get<bool>() && entry->kind == "jsfx") {
+    result["needsRestart"] = true;
+    result["message"] = "Copied JSFX; it is not yet visible in EnumInstalledFX. Restart REAPER if insert_fx cannot find it.";
+  }
+  return make_ok(command.request_id, std::move(result));
+}
+
 }  // namespace
 
 
@@ -3642,6 +3842,10 @@ Response execute_command(const Command& command) {
       return handle_insert_generated_fx(command);
     case CommandType::SetEffectMacro:
       return handle_set_effect_macro(command);
+    case CommandType::GetPluginAllowlist:
+      return handle_get_plugin_allowlist(command);
+    case CommandType::InstallPlugin:
+      return handle_install_plugin(command);
     case CommandType::Undo:
       return handle_undo(command);
     case CommandType::Redo:

@@ -1,6 +1,6 @@
 # Architecture — Phase 0–16 freeze
 
-**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.31.0  
+**Version:** 0.16.0 freeze; implemented surface C++ 0.19.0 / MCP 0.32.0  
 **Checkpoint date:** 2026-08-17  
 **Status:** Phase 0–16 frozen. Do not rewrite completed Phase 0–16. Record new work as later phases, CB milestones, or items in [debt.md](debt.md).
 
@@ -355,5 +355,7 @@ Canonical: “Work this up: add drums and bass that fit this, make the guitar dr
 
 Honest failure over fake success. MCP `check_reaper` wraps Command IR `ping` and returns `connected: false` + `REAPER_DISCONNECTED` when the extension is unreachable — it never invents tracks. Destructive bulk MCP writes `apply_master` and `restore_project_version` require `confirm=true` (or `dryRun`); otherwise `CONFIRM_REQUIRED` and no write. `get_last_observation` is process-local (tool, plan, Command IR, verification, error, `latencyMs`, `mutated`). Loop utterance “Check whether REAPER is connected.” / `리퍼 연결 확인` uses the same path. Local-loop “I like B. Use that.” stays an explicit restore without a second MCP confirm flag. Time-signature write remains `CAPABILITY_GAP`. MCP 0.31.0. C++ stays 0.18.0. Not a new Command IR type. `ping` / `get_project_state` / `execute_transaction` stay off the Hermes tool list.
 
-Natural Language REAPER OS 1.0 is judged by whether a normal production intention can be safely resolved, executed, verified, and undone.
+## 22. Allowlisted plugin install
+
+When a plugin is missing, the agent may install **only** what the Windows allowlist names. `list_plugin_allowlist` reads `{resource}/reaper-ai/plugin-allowlist.json`. `install_plugin` copies `{resource}/reaper-ai/plugin-inbox/<fileName>` into Effects or `reaper-ai/installed-vst`, or if the inbox file is missing and the entry pins `url` + `sha256`, the Windows host downloads that HTTPS URL and verifies the hash. Then it refreshes `EnumInstalledFX`. Confirm required. Not undoable. Agent-supplied `url`/`query`/`search` is rejected. Web VST search, ReaPack GUI, and FX-browser clicking are not this OS. MCP 0.32.0. C++ 0.19.0.
 

@@ -38,8 +38,8 @@ def main() -> int:
     os.environ["REAPER_AI_VERSIONS_PATH"] = handle.name
     names = {tool["name"] for tool in all_tools()}
     check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
-    check(len(names) == 42, "exactly 42 tools", sorted(names))
-    check(SERVER_VERSION == "0.31.0", "MCP version", SERVER_VERSION)
+    check(len(names) == 44, "exactly 44 tools", sorted(names))
+    check(SERVER_VERSION == "0.32.0", "MCP version", SERVER_VERSION)
     check("analyze_mix" in names and "compare_mix" in names, "phase 22 mix tools", sorted(names))
     check("apply_master" in names, "phase 23 master tool", sorted(names))
     check("validate_dsp_graph" in names, "phase 24 dsp graph tool", sorted(names))
@@ -49,6 +49,8 @@ def main() -> int:
     check("apply_production_workflow" in names, "phase 27 apply workflow tool", sorted(names))
     check("check_reaper" in names, "phase 28 connectivity tool", sorted(names))
     check("get_last_observation" in names, "phase 28 observation tool", sorted(names))
+    check("list_plugin_allowlist" in names, "plugin allowlist read tool", sorted(names))
+    check("install_plugin" in names, "plugin install write tool", sorted(names))
     check("melody_create" in names and "melody_simplify" in names and "melody_replace_range" in names, "first-sound melody tools", sorted(names))
     check("advise_project" in names, "advisor tool", sorted(names))
     check("apply_production_plan" in names, "production macro tool", sorted(names))
@@ -147,6 +149,27 @@ def main() -> int:
                     "macro": (parameters or {}).get("macro"),
                     "value": 0.65,
                     "trackId": (parameters or {}).get("trackId"),
+                },
+            }
+        if command_type == "get_plugin_allowlist":
+            return {
+                "success": True,
+                "result": {
+                    "exists": True,
+                    "allowlistPath": "C:/fake/plugin-allowlist.json",
+                    "inboxDir": "C:/fake/plugin-inbox",
+                    "plugins": [{"id": "allowlist_passthrough", "inboxPresent": True, "visible": False}],
+                },
+            }
+        if command_type == "install_plugin":
+            return {
+                "success": True,
+                "result": {
+                    "id": (parameters or {}).get("id"),
+                    "dryRun": bool((parameters or {}).get("dryRun")),
+                    "copied": not bool((parameters or {}).get("dryRun")),
+                    "downloaded": False,
+                    "undoable": False,
                 },
             }
         if command_type == "get_project_snapshot":
@@ -621,6 +644,33 @@ def main() -> int:
     except RuntimeError as exc:
         check("CONFIRM_REQUIRED" in str(exc), "restore confirm prefix", str(exc))
     check(len(calls) == before_restore, "restore without confirm does not write", calls[before_restore:])
+
+    listed = call_read("list_plugin_allowlist", {}, fake_request)
+    check(listed.get("exists") is True, "list_plugin_allowlist maps", listed)
+    check(any(row[0] == "get_plugin_allowlist" for row in calls), "allowlist uses Command IR", calls)
+
+    before_install = len(calls)
+    try:
+        call_write("install_plugin", {"id": "allowlist_passthrough"}, fake_request)
+        fail("install_plugin without confirm must fail")
+    except RuntimeError as exc:
+        check("CONFIRM_REQUIRED" in str(exc), "install confirm prefix", str(exc))
+    check(len(calls) == before_install, "install without confirm does not write", calls[before_install:])
+
+    try:
+        call_write(
+            "install_plugin",
+            {"id": "allowlist_passthrough", "url": "https://example.com/a.jsfx", "confirm": True},
+            fake_request,
+        )
+        fail("install_plugin must reject agent url")
+    except RuntimeError as exc:
+        check("CAPABILITY_GAP" in str(exc), "install url gap", str(exc))
+
+    dry_install = call_write("install_plugin", {"id": "allowlist_passthrough", "dryRun": True}, fake_request)
+    check(dry_install.get("copied") is False, "install dryRun does not copy", dry_install)
+    installed = call_write("install_plugin", {"id": "allowlist_passthrough", "confirm": True}, fake_request)
+    check(installed.get("copied") is True, "install confirm copies", installed)
 
     created_obs = call_write("create_track", {"name": "Obs Track"}, fake_request)
     check(created_obs.get("name") == "Obs Track", "create_track for observation", created_obs)

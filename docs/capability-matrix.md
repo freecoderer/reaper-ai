@@ -1,6 +1,6 @@
 # Capability matrix — Phase 0–16 vs MCP / Hermes
 
-**Version:** 0.18.0 C++ / MCP 0.31.0  
+**Version:** 0.19.0 C++ / MCP 0.32.0  
 **Audit date:** 2026-08-20  
 **Scope:** implemented code, not PLAN/README claims.  
 **CB-00:** MCP exposure of selected existing Command IR. Frozen Phase 0–16 C++ was not rewritten.  
@@ -19,6 +19,7 @@
 **Phase 26:** Audio-Reactive Generated Effects (`insert_generated_fx` + `sourceTrackId` / MCP `insert_reactive_fx`). C++ 0.18.0, MCP 0.29.0. Sidechain send + generated JSFX; one undo.  
 **Phase 27:** Natural Language Production Workflows (`plan_production_workflow` / `apply_production_workflow`). C++ 0.18.0, MCP 0.30.0. Orchestrates existing engines; not a new C++ type. One undo.
 **Phase 28:** Reliability / Personal Production OS 1.0 (`check_reaper` / confirm gates / `get_last_observation`). C++ 0.18.0, MCP 0.31.0. Not a new C++ type. Honest disconnect; confirm for `apply_master` / `restore_project_version`.
+**Capability extension:** Allowlisted plugin install (`list_plugin_allowlist` / `install_plugin`). C++ 0.19.0, MCP 0.32.0. Inbox or pinned https+sha256. No web search, no FX-browser computer-use, no Phase 29.
 
 Classes:
 
@@ -86,6 +87,7 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Undo / redo | **A** | `undo`, `redo` | `undo`, `redo` | |
 | Markers / regions (raw) | **D** | `create_marker`, `create_region`, … | none | Sections wrap regions |
 | Plugin registry read | **C** | `get_installed_plugins` | snapshot `plugins` | No dedicated MCP tool |
+| Allowlisted plugin install | **A** | `get_plugin_allowlist`, `install_plugin` | `list_plugin_allowlist`, `install_plugin` | Inbox or pinned https+sha256; confirm; not undoable; no web search / FX click |
 | Render / DSP | **A** | `analyze_mix` / `compare_mix` / `apply_master` / `validate_dsp_graph` / `insert_generated_fx` / `set_effect_macro` / MCP `insert_reactive_fx` (22–26) | same | Sidechain graphs compile; extra pins + REAPER send |
 
 CB-00 newly moved **B → A**: tempo write, track create, track rename/volume/pan, section create, chord progression.  
@@ -97,6 +99,7 @@ Phase 19 newly moved **E → A**: read-only personal advisor (`advise_project`).
 Phase 20 newly moved **E → A**: explicit advice apply + snapshot verify (`apply_advice`).  
 Phase 27 newly moved **E → A**: named production workflows (`plan_production_workflow` / `apply_production_workflow`).
 Phase 28 newly moved **E → A**: honest connectivity (`check_reaper`) and process-local observation (`get_last_observation`). Confirm is a write gate, not a new engine.
+Allowlisted plugin install newly moved **E → A**: `list_plugin_allowlist` / `install_plugin` (C++ 0.19.0 / MCP 0.32.0). Web VST search and FX-browser computer-use stay **E**.
 
 ---
 

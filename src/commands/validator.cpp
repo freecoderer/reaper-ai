@@ -1161,6 +1161,36 @@ DecodeResult validate_command(const Command& command) {
       }
       return DecodeResult{true, command, {}};
     }
+    case CommandType::GetPluginAllowlist:
+      return DecodeResult{true, command, {}};
+    case CommandType::InstallPlugin: {
+      const InstallPluginParams& params = command.install_plugin;
+      if (params.id.empty() && params.file_name.empty()) {
+        return fail(command, "install_plugin requires id or fileName.");
+      }
+      if (!params.id.empty() && (params.id.size() > 64 || contains_nul(params.id))) {
+        return fail(command, "install_plugin.id must be 1-64 characters without NUL.");
+      }
+      if (!params.file_name.empty() && (params.file_name.size() > 180 || contains_nul(params.file_name))) {
+        return fail(command, "install_plugin.fileName must be 1-180 characters without NUL.");
+      }
+      if (!params.url.empty()) {
+        return fail(command, "install_plugin.url is not accepted from Command IR. Pin https+sha256 on the Windows allowlist.");
+      }
+      if (!params.query.empty()) {
+        return fail(command, "install_plugin.query/search is not supported. This OS does not search the web for VSTs.");
+      }
+      if (!params.source.empty()) {
+        std::string source = params.source;
+        for (char& c : source) {
+          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (source != "inbox" && source != "url" && source != "reapack") {
+          return fail(command, "install_plugin.source must be inbox, url, or reapack.");
+        }
+      }
+      return DecodeResult{true, command, {}};
+    }
   }
 
   return DecodeResult{

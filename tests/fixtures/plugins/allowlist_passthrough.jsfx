@@ -1,0 +1,5 @@
+desc:reaper-ai allowlist passthrough
+slider1:1<0,1,0.01>Mix
+@sample
+spl0 *= slider1;
+spl1 *= slider1;

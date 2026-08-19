@@ -2,7 +2,7 @@
 
 Natural-Language Music Production OS on REAPER. 장기 방향은 [PLAN.md](PLAN.md)를 따른다.
 
-Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00–CB-04, Phase 19–21, first-sound dogfood, Phase 22–28 완료 (C++ 0.18.0, MCP 0.31.0). **Phase 28 Reliability / Personal Production OS 1.0 is current.** There is no numbered Phase 29. 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 첫 소리 절차는 [docs/first-sound.md](docs/first-sound.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
+Phase 0–18와 Architectural Checkpoint 완료 (버전 0.16.0). CB-00–CB-04, Phase 19–21, first-sound dogfood, Phase 22–28 완료. Allowlisted plugin install 능력 확장 (C++ 0.19.0, MCP 0.32.0, 44 tools). **Phase 28 Reliability / Personal Production OS 1.0 is current.** There is no numbered Phase 29. 기능 실측은 [docs/capability-matrix.md](docs/capability-matrix.md). 첫 소리 절차는 [docs/first-sound.md](docs/first-sound.md). 아키텍처는 [docs/architecture.md](docs/architecture.md), 부채는 [docs/debt.md](docs/debt.md), Linux Hermes 배포는 [docs/linux-hermes-deployment.md](docs/linux-hermes-deployment.md). 이 저장소는 PERSONAL-USE-FIRST다. 가까운 목표는 REAPER 위에서 바로 쓰는 개인 AI 프로덕션 시스템이다. 고성능 대화·추론·에이전트 루프는 Codex / Hermes 같은 외부 에이전트에 맡기고, 이 저장소는 결정적 REAPER 제어, Project Snapshot, MIDI/오디오 이해, 프로덕션 연산, FX/오토메이션, 검증, 트랜잭션/undo를 소유한다. MCP는 기존 백엔드 위의 얇은 어댑터이며 두 번째 실행 스택이 아니다.
 
 Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소스 분석(그루브+화성), 선택된 오디오/MIDI에 맞춘 드럼/베이스 반주, 섹션 범위 Arrangement Engine, 로컬 채팅 프론트엔드, Mixing Engine MVP, 설치된 플러그인 레지스트리와 트랙 FX 검사/삽입/파라미터, capability로 플러그인을 고르는 Sound Design / Effects Engine MVP, 섹션·타임라인 기준 FX 오토메이션. LLM은 Production IR JSON만 내고, REAPER API/C++/JSFX를 직접 생성하지 않는다.
 
@@ -27,6 +27,7 @@ Phase 16까지 구현됨: 결정적 C++ Command IR, 첫 자연어 레이어, 소
 → 26 Audio-reactive generated FX  ← complete (MCP 0.29.0)
 → 27 Natural-language workflows   ← complete (MCP 0.30.0)
 → 28 Reliability / Production OS 1.0 ← complete (MCP 0.31.0)
+→ Allowlisted plugin install         ← complete (C++ 0.19.0 / MCP 0.32.0)
 ```
 
 ```text
@@ -366,7 +367,8 @@ API 키 없이 `--mock`은 수락 문구에 대한 canned Production IR JSON을 
 72. `"Create a dark unstable tape delay."` → `InsertGeneratedFX` → namespaced JSFX insert; Melt/Instability/Darkness/Feedback/Mix 매크로가 보이고, `"Increase instability."` → `SetEffectMacro`가 값을 올리며, 한 번의 `undo`가 FX를 되돌린다. LLM/Command 결과는 JSFX 소스를 포함하지 않는다
 73. `"Whenever the kick hits, make the guitar temporarily darker."` / `"Darken the guitar briefly whenever the kick hits."` → `InsertReactiveFX` → guitar에 generated JSFX, kick→guitar `destChannel` 2 사이드체인 센드. 한 번의 `undo`가 FX와 라우팅을 되돌린다. `sourceTrackId` 없으면 `VALIDATION_ERROR`. 결과는 JSFX 소스를 포함하지 않는다
 74. `"Work this up: add drums and bass that fit this, make the guitar dreamy and distant, then verify."` / `"Show me a plan to work this up."` → `plan_production_workflow`로 inspect, `apply_production_workflow`로 Apply. Verse(없으면) + source-fit drums/bass + dreamy distant guitar, snapshot verify. 소스 없으면 `NO_SOURCE`, 기타 없으면 `TRACK_NOT_FOUND`. 한 번의 `undo`가 writes를 되돌린다. 새 C++ 타입이 아니다. `"Make drums that fit this."` / `"Make this guitar dreamy and distant."` / `"create an 8-bar dream pop verse"`는 기존 matcher를 유지한다
-75. `"Check whether REAPER is connected."` / `"리퍼 연결 확인"` → `check_reaper`. 연결되면 version+latency, 끊기면 `connected: false` + `REAPER_DISCONNECTED` (세션을 꾸며내지 않음). `apply_master` / `restore_project_version` MCP write는 `confirm=true` 없이 변이하지 않고 `CONFIRM_REQUIRED`. `get_last_observation`이 마지막 tool/Command IR/verification/error/`latencyMs`를 반환. 한 user write = 한 undo. C++는 0.18.0 유지. 새 Command IR 타입이 아니다.
+75. `"Check whether REAPER is connected."` / `"리퍼 연결 확인"` → `check_reaper`. 연결되면 version+latency, 끊기면 `connected: false` + `REAPER_DISCONNECTED` (세션을 꾸며내지 않음). `apply_master` / `restore_project_version` / `install_plugin` MCP write는 `confirm=true` 없이 변이하지 않고 `CONFIRM_REQUIRED`. `get_last_observation`이 마지막 tool/Command IR/verification/error/`latencyMs`를 반환. 한 user write = 한 undo.
+76. 허용 목록 플러그인이 없으면 `list_plugin_allowlist` 후 `install_plugin`. inbox 파일이 없고 allowlist에 `url`+`sha256`이 있으면 Windows 호스트가 그 HTTPS만 받아 검증한다. 웹 검색, FX 브라우저 클릭, `.exe` 설치, 에이전트가 넘긴 URL은 `CAPABILITY_GAP` / validation. 설치는 REAPER undo로 되돌리지 않음. C++ 0.19.0 / MCP 0.32.0.
 
 프로토콜 스키마는 [docs/protocol.md](docs/protocol.md)에 있다.
 

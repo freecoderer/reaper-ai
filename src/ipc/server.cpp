@@ -139,6 +139,12 @@ void handle_client(socket_t client) {
         if (validated.command.type == CommandType::ApplyMaster) {
           timeout_ms = kMasterTimeoutMs;
         }
+        if (validated.command.type == CommandType::InstallPlugin) {
+          timeout_ms = kInstallTimeoutMs;
+        }
+        if (validated.command.type == CommandType::GetPluginAllowlist) {
+          timeout_ms = kAnalyzeTimeoutMs;
+        }
         response = submit_and_wait(validated.command, std::chrono::milliseconds(timeout_ms));
       }
     }

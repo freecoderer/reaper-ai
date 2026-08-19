@@ -118,6 +118,10 @@ const char* command_type_name(CommandType type) {
       return "insert_generated_fx";
     case CommandType::SetEffectMacro:
       return "set_effect_macro";
+    case CommandType::GetPluginAllowlist:
+      return "get_plugin_allowlist";
+    case CommandType::InstallPlugin:
+      return "install_plugin";
   }
   return "unknown";
 }
@@ -294,13 +298,20 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   if (name == "set_effect_macro") {
     return CommandType::SetEffectMacro;
   }
+  if (name == "get_plugin_allowlist") {
+    return CommandType::GetPluginAllowlist;
+  }
+  if (name == "install_plugin") {
+    return CommandType::InstallPlugin;
+  }
   return std::nullopt;
 }
 
 bool command_forbidden_in_transaction(CommandType type) {
   return type == CommandType::ExecuteTransaction || type == CommandType::Undo ||
          type == CommandType::Redo || type == CommandType::AnalyzeMix ||
-         type == CommandType::CompareMix || type == CommandType::ApplyMaster;
+         type == CommandType::CompareMix || type == CommandType::ApplyMaster ||
+         type == CommandType::InstallPlugin;
 }
 
 }  // namespace rpos

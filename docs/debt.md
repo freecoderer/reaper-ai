@@ -79,7 +79,8 @@ Do **not** “clean these up” as a hidden rewrite of working phases. Promote a
 48. Mastering LUFS/true-peak targets use the Phase 22 estimate, not a certified meter. `apply_master` is one plan + one execute + verify, not an infinite auto-loop. ReaLimit/ReaComp parameter names are matched by substring, not a vendor table.
 49. `validate_dsp_graph` never returns JSFX source. `insert_generated_fx` writes the compiler output to the Effects folder; undo removes the FX instance (and Phase 26 sidechain send) but not the `.jsfx` / `.graph.json` sidecar. Expanding dest `I_NCHAN` for the sidechain send may persist after undo.
 50. Phase 27 workflows compile existing Command IR only. Inspect of an unready project returns the envelope with `ready: false` and skips Command IR compile. E2E still mutates the open REAPER project; leftover Guitar tracks are reused rather than duplicated.
-51. Phase 28 observation is process-local (deque of 8) and dies with the MCP/agent process. Confirm is only on MCP `apply_master` / `restore_project_version`; the local loop restore utterance is already an explicit apply. `check_reaper` wraps Command IR `ping` and does not expose ping as an MCP tool.
+51. Phase 28 observation is process-local (deque of 8) and dies with the MCP/agent process. Confirm is on MCP `apply_master` / `restore_project_version` / `install_plugin`; the local loop restore utterance is already an explicit apply. `check_reaper` wraps Command IR `ping` and does not expose ping as an MCP tool.
+52. Plugin install downloads only allowlisted https+sha256 URLs on the Windows host. Open web VST search, ReaPack install-by-id, `.exe` installers, and FX-browser clicking remain out of this OS. Install is not REAPER-undoable.
 
 ## What is not debt
 

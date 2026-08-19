@@ -64,7 +64,7 @@ Result:
 {
   "ok": true,
   "extension": "reaper_production_os",
-  "version": "0.18.0"
+  "version": "0.19.0"
 }
 ```
 
@@ -264,7 +264,7 @@ Result includes inspector fields plus:
   "readOnly": true,
   "project": {
     "extension": "reaper_production_os",
-    "extensionVersion": "0.18.0"
+    "extensionVersion": "0.19.0"
   },
   "selection": {
     "trackIds": [],
@@ -1258,6 +1258,29 @@ Result includes `fxId`, `slug`, `sourceHash`, `emittedJsfx: true`, `macros`, `un
 
 Canonical utterances: “Create a dark unstable tape delay.” / “Whenever the kick hits, make the guitar temporarily darker.” MCP `insert_reactive_fx` maps to this command.
 
+### `get_plugin_allowlist`
+
+Read `{GetResourcePath()}/reaper-ai/plugin-allowlist.json` and inbox/install/visibility status. Creates the inbox directory. Missing allowlist is success with `exists: false` and `plugins: []` — it does not invent entries.
+
+Result: `allowlistPath`, `inboxDir`, `exists`, `plugins[]` with `id`, `fileName`, `kind`, `hasUrl`, `inboxPresent`, `installed`, `visible`.
+
+### `install_plugin`
+
+Copy an allowlisted plugin from the inbox onto a REAPER-visible folder, or download the allowlist's pinned `https` URL (sha256 required) when the inbox file is missing. Then refresh `EnumInstalledFX`. Forbidden inside `execute_transaction`. Not REAPER-undoable.
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `id` | string | allowlist id; required if `fileName` omitted |
+| `fileName` | string | basename only (`.jsfx` / `.vst3` / `.dll`) |
+| `source` | string | optional `inbox` or `url`; `reapack` is `CAPABILITY_GAP` |
+| `dryRun` | bool | plan without copy/download |
+| `url` / `query` / `search` | string | rejected — pin URL on the Windows allowlist instead |
+
+Timeout 120s. MCP `install_plugin` requires `confirm=true` (or `dryRun`).
+
+
 ### `set_effect_macro`
 
 Set a generated-effect macro slider. One undo.
@@ -1401,7 +1424,7 @@ Connection + compact project summary (no MIDI note dumps).
   "connected": true,
   "executing": false,
   "extension": "reaper_production_os",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "provider": "matcher",
   "project": {
     "tempo": 92.0,

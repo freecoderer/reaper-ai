@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.18.0 C++ / MCP 0.31.0):** Phase 0–16, the Architectural Checkpoint, Phase 17–28, and CB-00–CB-04 are complete. First audible melody is dogfooded. **Phase 28 (Reliability / Personal Production OS 1.0) is current.** There is no numbered Phase 29 in this PLAN. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`. Dogfood: `docs/first-sound.md`.
+**Current implementation (version 0.19.0 C++ / MCP 0.32.0):** Phase 0–16, the Architectural Checkpoint, Phase 17–28, and CB-00–CB-04 are complete. First audible melody is dogfooded. Allowlisted plugin install is a capability extension on OS 1.0 (not a numbered Phase 29). **Phase 28 (Reliability / Personal Production OS 1.0) is current.** There is no numbered Phase 29 in this PLAN. This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`. Dogfood: `docs/first-sound.md`.
 
 ## 0. Project Definition
 
@@ -3979,15 +3979,15 @@ When working on this repository:
 
 # 41. Current Session Goal
 
-**Version:** 0.18.0 C++ / MCP 0.31.0  
-**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21, first-sound dogfood, Phase 22, Phase 23, Phase 24, Phase 25, Phase 26, Phase 27, Phase 28  
-**Current milestone:** Phase 28 Reliability / Personal Production OS 1.0 (just implemented)  
+**Version:** 0.19.0 C++ / MCP 0.32.0  
+**Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21, first-sound dogfood, Phase 22, Phase 23, Phase 24, Phase 25, Phase 26, Phase 27, Phase 28, allowlisted plugin install  
+**Current milestone:** Phase 28 Reliability / Personal Production OS 1.0 plus allowlisted plugin install  
 **Do not start:** a numbered Phase 29 — this PLAN stops at OS 1.0  
 **Project mode:** PERSONAL-USE-FIRST
 
 Do not attempt the full roadmap. Do not invent a numbered Phase 29.
 
-Phase 28 added honest connectivity (`check_reaper`), confirm gates on `apply_master` / `restore_project_version`, and process-local observation (`get_last_observation`). C++ stays 0.18.0. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
+Phase 28 added honest connectivity (`check_reaper`), confirm gates on `apply_master` / `restore_project_version`, and process-local observation (`get_last_observation`). Allowlisted plugin install adds Command IR `get_plugin_allowlist` / `install_plugin` (C++ 0.19.0, MCP 0.32.0, 44 tools). Missing plugins download only from pinned https+sha256 on the Windows allowlist. Do not search the web or click the FX browser. Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 
 Milestones A–D (extension load, create_track, inspector, undo) were the original first-session slice. They are done. Do not reopen them.
 

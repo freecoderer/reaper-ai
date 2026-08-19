@@ -71,6 +71,13 @@ def main() -> int:
         check(exc.code == "CONFIRM_REQUIRED", "confirm code", str(exc))
         check("apply_master" in str(exc), "confirm names tool", str(exc))
     try:
+        require_confirm("install_plugin", {"id": "allowlist_passthrough"})
+        fail("install_plugin without confirm must raise")
+    except ConfirmRequired as exc:
+        check(exc.code == "CONFIRM_REQUIRED", "install confirm code", str(exc))
+    require_confirm("install_plugin", {"id": "allowlist_passthrough", "dryRun": True})
+    require_confirm("install_plugin", {"id": "allowlist_passthrough", "confirm": True})
+    try:
         require_confirm("restore_project_version", {"version": "A"})
         fail("restore without confirm must raise")
     except ConfirmRequired as exc:

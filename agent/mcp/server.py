@@ -15,7 +15,7 @@ from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
-SERVER_VERSION = "0.31.0"
+SERVER_VERSION = "0.32.0"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
@@ -46,6 +46,9 @@ INSTRUCTIONS = (
     "renders again, and returns before/after. Do not invent LUFS; do not use apply_mix "
     "for mastering. dryRun plans without mutating. One undo restores. "
     "restore_project_version also requires confirm=true (or dryRun). "
+    "To make an allowlisted plugin insertable, call list_plugin_allowlist then install_plugin "
+    "with confirm=true. If the inbox file is missing, the Windows host downloads the allowlist's "
+    "pinned https URL after sha256 check. Do not search the web or click the FX browser. "
     "Check whether REAPER is connected with check_reaper; if connected is false, say "
     "REAPER unreachable — do not invent tracks. get_last_observation returns the last "
     "tool/Command IR/verification/error/latency record. "

@@ -40,8 +40,8 @@ def main() -> int:
     wait_for_server("127.0.0.1", 19847)
     with ReaperClient("127.0.0.1", 19847, timeout=8.0) as client:
         ping = require(client.request("ping"), "ping")
-        if ping.get("version") != "0.18.0":
-            fail("extension version should be 0.18.0", ping)
+        if ping.get("version") != "0.19.0":
+            fail("extension version should be 0.19.0", ping)
 
         created = require(
             client.request(

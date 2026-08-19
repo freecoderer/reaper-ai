@@ -694,6 +694,33 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
         command.set_effect_macro.amount = params["amount"].get<double>();
       }
       return DecodeResult{true, command, {}};
+    case CommandType::GetPluginAllowlist:
+      return DecodeResult{true, command, {}};
+    case CommandType::InstallPlugin:
+      if (params.contains("id") && params["id"].is_string()) {
+        command.install_plugin.id = params["id"].get<std::string>();
+      }
+      if (params.contains("fileName") && params["fileName"].is_string()) {
+        command.install_plugin.file_name = params["fileName"].get<std::string>();
+      } else if (params.contains("file_name") && params["file_name"].is_string()) {
+        command.install_plugin.file_name = params["file_name"].get<std::string>();
+      }
+      if (params.contains("source") && params["source"].is_string()) {
+        command.install_plugin.source = params["source"].get<std::string>();
+      }
+      if (params.contains("url") && params["url"].is_string()) {
+        command.install_plugin.url = params["url"].get<std::string>();
+      }
+      if (params.contains("query") && params["query"].is_string()) {
+        command.install_plugin.query = params["query"].get<std::string>();
+      }
+      if (params.contains("search") && params["search"].is_string() && command.install_plugin.query.empty()) {
+        command.install_plugin.query = params["search"].get<std::string>();
+      }
+      if (params.contains("dryRun") && params["dryRun"].is_boolean()) {
+        command.install_plugin.dry_run = params["dryRun"].get<bool>();
+      }
+      return DecodeResult{true, command, {}};
   }
 
   return DecodeResult{

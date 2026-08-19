@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from agent.apply_advice import apply_advice
-from agent.mcp.reaper_client import APPLY_MASTER_TIMEOUT, request
+from agent.mcp.reaper_client import APPLY_MASTER_TIMEOUT, INSTALL_PLUGIN_TIMEOUT, request
 from agent.mcp.tools_read import _mix_target_args, _request_mix
 from agent.macros import MACRO_NAMES, expand_macro
 from agent.music_context import resolve_musical_context
@@ -699,6 +699,28 @@ WRITE_TOOLS = [
                 "confirm": {
                     "type": "boolean",
                     "description": "Required to mutate. Describe the change first, then pass true.",
+                },
+            },
+        },
+    },
+    {
+        "name": "install_plugin",
+        "description": (
+            "Install an allowlisted plugin on the Windows REAPER host so insert_fx can use it. "
+            "If the inbox file is missing and the allowlist pins https+sha256, the host downloads "
+            "that URL only. Does not search the web, click the FX browser, run .exe installers, "
+            "or accept a URL from the agent. Not undoable. Pass confirm=true (or dryRun)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Allowlist plugin id."},
+                "fileName": {"type": "string", "description": "Allowlist basename (.jsfx / .vst3 / .dll)."},
+                "source": {"type": "string", "enum": ["inbox", "url"]},
+                "dryRun": {"type": "boolean"},
+                "confirm": {
+                    "type": "boolean",
+                    "description": "Required to copy/download. Describe the plugin first, then pass true.",
                 },
             },
         },
@@ -1525,6 +1547,22 @@ def _dispatch_write(name: str, arguments: dict[str, Any], request_fn: RequestFn)
         return _capture_project_version(arguments, request_fn)
     if name == "restore_project_version":
         return _restore_project_version(arguments, request_fn)
+    if name == "install_plugin":
+        if arguments.get("url") or arguments.get("query") or arguments.get("search"):
+            _capability_gap(
+                "install_plugin does not take url/query/search. Pin https+sha256 on the Windows allowlist."
+            )
+        source = str(arguments.get("source") or "").strip().lower()
+        if source == "reapack":
+            _capability_gap("ReaPack has no install-by-package-id API.")
+        parameters = _copy(arguments, ("id", "fileName", "source", "dryRun"))
+        if not parameters.get("id") and not parameters.get("fileName"):
+            raise RuntimeError("install_plugin requires id or fileName")
+        if request_fn is request:
+            response = request("install_plugin", parameters, timeout=INSTALL_PLUGIN_TIMEOUT)
+        else:
+            response = request_fn("install_plugin", parameters)
+        return _require(response, name)
     if name == "undo":
         return _require(request_fn("undo", None), name)
     if name == "redo":

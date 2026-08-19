@@ -32,6 +32,7 @@ inline constexpr const char* kErrorFxNotFound = "FX_NOT_FOUND";
 inline constexpr const char* kErrorPluginNotFound = "PLUGIN_NOT_FOUND";
 inline constexpr const char* kErrorParamNotFound = "PARAM_NOT_FOUND";
 inline constexpr const char* kErrorCapabilityNotFound = "CAPABILITY_NOT_FOUND";
+inline constexpr const char* kErrorCapabilityGap = "CAPABILITY_GAP";
 inline constexpr const char* kErrorRenderFailed = "RENDER_FAILED";
 inline constexpr const char* kErrorSilentRender = "SILENT_RENDER";
 inline constexpr const char* kErrorDspGraphInvalid = "DSP_GRAPH_INVALID";
