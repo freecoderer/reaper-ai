@@ -1137,6 +1137,23 @@ Result:
 }
 ```
 
+`play` calls REAPER's native play button (`OnPlayButton`), not a reimplemented transport.
+
+### `run_reascript` (dogfooding checkpoint)
+
+Not a generic plugin host. The first-sound router sends a melody job; the extension writes it under the REAPER resource folder and invokes `Scripts/reaper_ai/write_midi.lua` on the main thread (`AddRemoveReaScript` + `Main_OnCommand`).
+
+Parameters:
+
+| field | type | rules |
+|---|---|---|
+| `script` | string | optional; currently must be `write_midi.lua` |
+| `jobText` | string | required, 1–100000 bytes, no NUL |
+
+Result includes `ran`, `ok`, `commandId`, `script`, `jobPath`, `resultPath`, `resultText`.
+
+This command exists so Linux MCP can deliver a job over TCP 19847 without sharing a filesystem with Windows REAPER. MIDI mutation itself is ReaScript, not C++.
+
 ## Error codes
 
 | code | meaning |

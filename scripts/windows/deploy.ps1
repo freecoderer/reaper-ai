@@ -316,6 +316,17 @@ if (-not (Test-Path -LiteralPath $dllDest)) {
 
 Write-Info "Plugin: $dllDest"
 
+$scriptSrc = Join-Path $Root "reascripts\reaper_ai\write_midi.lua"
+$scriptDir = Join-Path (Split-Path (Get-PluginDir)) "Scripts\reaper_ai"
+$scriptDest = Join-Path $scriptDir "write_midi.lua"
+if (Test-Path -LiteralPath $scriptSrc) {
+    New-Item -ItemType Directory -Force -Path $scriptDir | Out-Null
+    Copy-Item -LiteralPath $scriptSrc -Destination $scriptDest -Force
+    Write-Info "ReaScript: $scriptDest"
+} else {
+    Write-Err "Missing $scriptSrc"
+}
+
 $shouldStart = $false
 if ($StartReaper) {
     $shouldStart = $true

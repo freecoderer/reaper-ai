@@ -1,6 +1,6 @@
 # REAPER Natural-Language Production OS — PLAN.md
 
-**Current implementation (version 0.18.0 C++ / MCP 0.23.0):** Phase 0–16, the Architectural Checkpoint, Phase 17 (Project Snapshot / Context), Phase 18 (thin MCP + isolated Linux Hermes `reaper` profile), CB-00–CB-04, Phase 19 (Personal AI Advisor), Phase 20 (Advice → Apply → Verify → Undo), and Phase 21 (Snapshot History / Version Comparison) are complete. Phase 0–18 history is frozen and is not renumbered. **Do not start Phase 22 yet.** This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`.
+**Current implementation (version 0.18.0 C++ / MCP 0.24.0):** Phase 0–16, the Architectural Checkpoint, Phase 17–21, and CB-00–CB-04 are complete. **Architecture + dogfooding checkpoint (first audible melody) is the current pause point. Do not start Phase 22 yet.** This project is **PERSONAL-USE-FIRST**. Do not modify or rewrite completed Phase 0–16 except for bug fixes, missing MCP exposure, or narrowly scoped capability extensions. Live matrix: `docs/capability-matrix.md`. Dogfood: `docs/first-sound.md`.
 
 ## 0. Project Definition
 
@@ -2403,7 +2403,7 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 
 # 29. Development Phases
 
-**Status as of version 0.18.0 C++ / MCP 0.23.0 (PERSONAL-USE-FIRST):**
+**Status as of version 0.18.0 C++ / MCP 0.24.0 (PERSONAL-USE-FIRST):**
 
 | Phase | Name | Status |
 | --- | --- | --- |
@@ -2419,7 +2419,8 @@ MIDI fixtures should assert exact note-derived onsets and pitches (high confiden
 | 19 | Personal AI Advisor | **complete** (MCP 0.21.0; C++ 0.18.0) |
 | 20 | Advice → Apply → Verify → Undo | **complete** (MCP 0.22.0; C++ 0.18.0) |
 | 21 | Snapshot History / Version Comparison | **complete** (MCP 0.23.0; C++ 0.18.0) |
-| 22 | Render + Mix Analysis | future (was old Phase 17) |
+| Checkpoint | Architecture + first audible melody | **current** — not a numbered phase; `docs/first-sound.md`. Do not start Phase 22 |
+| 22 | Render + Mix Analysis | future (was old Phase 17) — **paused** |
 | 23 | Mastering MVP | future (was old Phase 18) |
 | 24 | DSP Graph IR + Validation | future (was old Phase 20) |
 | 25 | JSFX Custom Effect Synthesis | future (was old Phase 21) |
@@ -3254,6 +3255,35 @@ Store snapshot A
 
 ---
 
+## Architecture + Dogfooding Checkpoint — First audible melody
+
+**Status:** implemented in-tree (MCP 0.24.0). Not a numbered product phase. **Do not start Phase 22 until this is dogfooded in REAPER.**
+
+This is a temporary pause to prove:
+
+```text
+User natural language → Hermes → semantic melody.* → Music Engine → ReaScript → REAPER makes sound
+C++ inspects and verifies. Native play is an Action/OnPlayButton.
+```
+
+Existing Phase 0–21 code stays. The checkpoint adds:
+
+- `melody_create` / `melody_simplify` / `melody_replace_range` MCP tools
+- Python music engine in `prototype/compose.py`
+- Lua `reascripts/reaper_ai/write_midi.lua`
+- C++ `run_reascript` (job payload over IPC so Linux MCP can reach Windows REAPER)
+- Plan → execute → C++ verify → report, with a routing debug trace
+
+Canonical procedure: `docs/first-sound.md`.
+
+Learnings to fold into PLAN.md after live dogfood (do not rewrite Phase 0–21 now):
+
+- Forcing every MIDI write through C++ Command IR was the wrong default for rapid musical iteration.
+- ReaScript is the practical “hands” layer; C++ stays eyes/nervous system/verify.
+- A tiny allowlisted `run_reascript` is enough. A generic plugin host is not.
+
+---
+
 ## Phase 22 — Render + Mix Analysis
 
 Moved from old Phase 17. Preserve the previous requirements.
@@ -3835,8 +3865,10 @@ Advice → Apply → Verify → Undo     ← Phase 20 complete
 ↓
 Snapshot History / Version Compare ← Phase 21 complete
 ↓
+Architecture + dogfooding checkpoint  ← current (first audible melody; not a phase)
+↓
 PRODUCE
-Render / Mix Analysis              ← Phase 22
+Render / Mix Analysis              ← Phase 22 (paused)
 ↓
 Mastering MVP                      ← Phase 23
 ↓
@@ -3852,7 +3884,7 @@ Natural Language workflows         ← Phase 27
 Reliability / Production OS 1.0    ← Phase 28
 ```
 
-The architectural checkpoint is complete. Phase 17–21 and CB-00–CB-04 are complete. Do not start Phase 22 unless asked. Do not jump to mastering or generated DSP before render/mix analysis exists.
+The architectural checkpoint is complete. Phase 17–21 and CB-00–CB-04 are complete. The first-sound dogfooding checkpoint is current. Do not start Phase 22 unless asked. Do not jump to mastering or generated DSP before render/mix analysis exists.
 
 ---
 
@@ -3893,13 +3925,13 @@ When working on this repository:
 
 # 41. Current Session Goal
 
-**Version:** 0.18.0 C++ / MCP 0.23.0  
+**Version:** 0.18.0 C++ / MCP 0.24.0  
 **Completed:** Phase 0–16, Architectural Checkpoint, Phase 17, Phase 18, CB-00–CB-04, Phase 19, Phase 20, Phase 21  
-**Current milestone:** Phase 22 — Render + Mix Analysis (not started)  
+**Current milestone:** Architecture + dogfooding checkpoint (first audible melody)  
 **Do not start:** Phase 22  
 **Project mode:** PERSONAL-USE-FIRST
 
-Do not attempt the full roadmap. Do not implement render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested.
+Do not attempt the full roadmap. Do not implement render/mix analysis, mastering, or DSP graph work in this session unless explicitly requested. Prove `docs/first-sound.md` in REAPER first.
 
 Phase 21 added named logical versions (`capture_project_version` / `diff_project_versions` / `restore_project_version`). Not Git and not undo history. Restore is mix-level (tempo/volume/pan). Do not create a second REAPER execution stack. Do not patch `~/.hermes` (Telegram / Todoist / Obsidian).
 

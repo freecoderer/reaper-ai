@@ -124,7 +124,8 @@ void handle_client(socket_t client) {
             validated.command.type == CommandType::InsertFx ||
             validated.command.type == CommandType::GetProjectSnapshot ||
             validated.command.type == CommandType::GetSelectedContext ||
-            validated.command.type == CommandType::GetSectionContext) {
+            validated.command.type == CommandType::GetSectionContext ||
+            validated.command.type == CommandType::RunReaScript) {
           timeout_ms = kAnalyzeTimeoutMs;
         }
         response = submit_and_wait(validated.command, std::chrono::milliseconds(timeout_ms));

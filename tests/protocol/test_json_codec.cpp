@@ -913,6 +913,29 @@ int main() {
     CHECK(validate_command(decoded.command).ok);
   }
 
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_lua","command":{"type":"run_reascript","parameters":{"jobText":"action=replace_all\ntrackName=Prototype Melody\n"}}})");
+    CHECK(decoded.ok);
+    CHECK(decoded.command.type == rpos::CommandType::RunReaScript);
+    CHECK(decoded.command.run_reascript.job_text.find("replace_all") != std::string::npos);
+    CHECK(validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_luabad","command":{"type":"run_reascript","parameters":{"script":"evil.lua","jobText":"x"}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
+  {
+    const auto decoded = parse_request_line(
+        R"({"requestId":"req_luaempty","command":{"type":"run_reascript","parameters":{}}})");
+    CHECK(decoded.ok);
+    CHECK(!validate_command(decoded.command).ok);
+  }
+
   std::printf("protocol_tests: ok\n");
   return 0;
 }

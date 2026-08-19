@@ -68,13 +68,15 @@ def match_prototype_utterance(utterance: str) -> Action | None:
     text = _normalize(utterance)
     if not text:
         return None
-    if "simpler" in text and "repetitive" in text:
+    if "dream pop" in text or "dreampop" in text or "드림팝" in text:
+        return None
+    if "simpler" in text and ("repetitive" in text or "repeat" in text):
         return "simplify"
-    if "first two bars" in text and "rewrite" in text:
+    if "make it simpler" in text:
+        return "simplify"
+    if ("first two bars" in text or "first 2 bars") and "rewrite" in text:
         return "rewrite_tail"
-    if "keep the first 2 bars" in text and "rewrite" in text:
-        return "rewrite_tail"
-    creating = any(word in text for word in ("create", "write", "generate", "compose", "만들", "작곡"))
+    creating = any(word in text for word in ("create", "write", "generate", "compose", "make", "만들", "작곡"))
     musical = any(word in text for word in ("melody", "멜로디", "riff", "phrase", "프레이즈"))
     melancholic = any(token in text for token in ("sparse", "melancholic", "minor", "bpm", "sad", "dark"))
     funky = any(
@@ -91,7 +93,7 @@ def match_prototype_utterance(utterance: str) -> Action | None:
             "여백",
         )
     )
-    if (creating or funky) and (musical or funky) and (melancholic or funky):
+    if (creating or funky) and (musical or funky) and (melancholic or funky or musical):
         return "create"
     return None
 

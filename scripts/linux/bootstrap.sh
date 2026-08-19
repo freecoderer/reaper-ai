@@ -168,6 +168,9 @@ bootstrap_plugin() {
     mkdir -p "$REAPER_RESOURCE_PATH/UserPlugins"
     cp -f "$so" "$REAPER_RESOURCE_PATH/UserPlugins/reaper_production_os.so"
     echo "Installed plugin → $REAPER_RESOURCE_PATH/UserPlugins/reaper_production_os.so"
+    mkdir -p "$REAPER_RESOURCE_PATH/Scripts/reaper_ai"
+    cp -f "$ROOT/reascripts/reaper_ai/write_midi.lua" "$REAPER_RESOURCE_PATH/Scripts/reaper_ai/write_midi.lua"
+    echo "Installed ReaScript → $REAPER_RESOURCE_PATH/Scripts/reaper_ai/write_midi.lua"
   fi
 
   echo "==> unit tests"
@@ -180,6 +183,11 @@ bootstrap_plugin() {
   "$PYTHON" "$ROOT/tests/unit/test_apply_advice.py"
   "$PYTHON" "$ROOT/tests/unit/test_versions.py"
   "$PYTHON" "$ROOT/tests/unit/test_frontend_api.py"
+  "$PYTHON" "$ROOT/tests/unit/test_mcp.py"
+  "$PYTHON" "$ROOT/tests/unit/test_prototype_melody.py"
+  "$PYTHON" "$ROOT/tests/unit/test_hermes_profile.py"
+  "$PYTHON" "$ROOT/tests/unit/test_linux_deploy.py"
+  "$PYTHON" "$ROOT/tests/unit/test_windows_deploy.py"
 
   if (( START_REAPER )); then
     if ! need xvfb-run; then

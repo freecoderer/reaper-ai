@@ -1,6 +1,7 @@
 #pragma once
 
 #define REAPERAPI_MINIMAL
+#define REAPERAPI_WANT_AddRemoveReaScript
 #define REAPERAPI_WANT_AddMediaItemToTrack
 #define REAPERAPI_WANT_AddProjectMarker
 #define REAPERAPI_WANT_AddTakeToMediaItem
@@ -29,6 +30,7 @@
 #define REAPERAPI_WANT_GetPlayState
 #define REAPERAPI_WANT_GetProjectLength
 #define REAPERAPI_WANT_GetProjectTimeSignature2
+#define REAPERAPI_WANT_GetExtState
 #define REAPERAPI_WANT_GetProjExtState
 #define REAPERAPI_WANT_GetResourcePath
 #define REAPERAPI_WANT_GetSetMediaItemInfo
@@ -44,6 +46,7 @@
 #define REAPERAPI_WANT_GetTrackMediaItem
 #define REAPERAPI_WANT_guidToString
 #define REAPERAPI_WANT_InsertTrackAtIndex
+#define REAPERAPI_WANT_Main_OnCommand
 #define REAPERAPI_WANT_MIDI_CountEvts
 #define REAPERAPI_WANT_MIDI_DeleteNote
 #define REAPERAPI_WANT_MIDI_GetNote
@@ -65,6 +68,7 @@
 #define REAPERAPI_WANT_SetMediaItemTake_Source
 #define REAPERAPI_WANT_SetMediaTrackInfo_Value
 #define REAPERAPI_WANT_SetTrackSendInfo_Value
+#define REAPERAPI_WANT_SetExtState
 #define REAPERAPI_WANT_SetProjExtState
 #define REAPERAPI_WANT_ShowConsoleMsg
 #define REAPERAPI_WANT_TimeMap2_beatsToTime

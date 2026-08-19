@@ -57,6 +57,7 @@ tests=(
   tests/e2e/test_automation.py
   tests/e2e/test_snapshot.py
   tests/e2e/test_mcp.py
+  tests/e2e/test_prototype_melody.py
 )
 
 failed=0

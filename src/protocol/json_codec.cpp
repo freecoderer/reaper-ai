@@ -586,6 +586,14 @@ DecodeResult parse_command_object(const std::string& request_id, const json& com
       }
       command.get_section_context.occurrence = json_int_field(params, "occurrence");
       return DecodeResult{true, command, {}};
+    case CommandType::RunReaScript:
+      if (params.contains("script") && params["script"].is_string()) {
+        command.run_reascript.script = params["script"].get<std::string>();
+      }
+      if (params.contains("jobText") && params["jobText"].is_string()) {
+        command.run_reascript.job_text = params["jobText"].get<std::string>();
+      }
+      return DecodeResult{true, command, {}};
   }
 
   return DecodeResult{

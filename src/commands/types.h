@@ -58,6 +58,7 @@ enum class CommandType {
   GetProjectSnapshot,
   GetSelectedContext,
   GetSectionContext,
+  RunReaScript,
 };
 
 const char* command_type_name(CommandType type);
@@ -326,6 +327,11 @@ struct GetSectionContextParams {
   std::optional<int> occurrence;
 };
 
+struct RunReaScriptParams {
+  std::string script;
+  std::string job_text;
+};
+
 struct CreateChordProgressionParams {
   std::string track_id;
   std::string track_name;
@@ -384,6 +390,7 @@ struct Command {
   ApplyEffectAutomationParams apply_effect_automation;
   GetProjectSnapshotParams get_project_snapshot;
   GetSectionContextParams get_section_context;
+  RunReaScriptParams run_reascript;
 };
 
 }  // namespace rpos

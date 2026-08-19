@@ -321,12 +321,12 @@ WRITE_TOOLS = [
     {
         "name": "create_midi_part",
         "description": (
-            "Source-free generative MIDI composition. Writes melody, bass, chords, arpeggio, "
-            "pad, or counter_melody into an existing or newly created track. Empty tracks are valid. "
-            "Use this for 'make a melody', 'create a melody', and Korean '멜로디 만들어줘'. "
-            "Style defaults to dream_pop (a policy preset, not a hardcoded clip). Bars default to 8. "
-            "Range: startBar+endBar/lengthBars, lastBars, useSelection, or Verse via sectionName/sectionType. "
-            "Does not require an analyzable source item. Do not use create_accompaniment for melody. "
+            "Source-free generative MIDI composition for dream_pop role parts. "
+            "Writes melody, bass, chords, arpeggio, pad, or counter_melody. "
+            "Use for dream pop / bass / pad / arp / chords. "
+            "For the conversational melancholic first-sound melody "
+            "('Create a sparse, melancholic 8-bar melody…', 'create a melody') "
+            "prefer melody_create. Do not use create_accompaniment for melody. "
             "One undo block."
         ),
         "inputSchema": {
@@ -352,6 +352,59 @@ WRITE_TOOLS = [
                 **_RANGE_PROPERTIES,
             },
             "required": ["role"],
+        },
+    },
+    {
+        "name": "melody_create",
+        "description": (
+            "Semantic melody.create: compose a playable melody and write it into REAPER. "
+            "Use this for 'Create a sparse, melancholic 8-bar melody in A minor at 92 BPM' "
+            "and for 'create a melody' / '멜로디 만들어줘' that is not a dream-pop Production IR part. "
+            "Routes Music Engine → ReaScript MIDI → C++ verify → play. "
+            "Do not use create_accompaniment. dream-pop role parts still use create_midi_part."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "utterance": {"type": "string", "description": "User wording. Preferred when present."},
+                "key": {"type": "string"},
+                "mode": {"type": "string"},
+                "bars": {"type": "integer", "minimum": 1, "maximum": 64},
+                "tempo_bpm": {"type": "number", "minimum": 1, "maximum": 960},
+                "density": {"type": "string"},
+                "mood": {"type": "string"},
+                "play": {"type": "boolean", "description": "Start transport after verify. Default true."},
+            },
+        },
+    },
+    {
+        "name": "melody_simplify",
+        "description": (
+            "Semantic melody.simplify: thin and repeat the existing first-sound melody. "
+            "Use after melody_create when the user says 'Make it simpler and more repetitive.'"
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "utterance": {"type": "string"},
+                "play": {"type": "boolean"},
+            },
+        },
+    },
+    {
+        "name": "melody_replace_range",
+        "description": (
+            "Semantic melody.replace_range: keep early bars and rewrite the rest. "
+            "Use when the user says 'Keep the first two bars, but rewrite bars 3–8.' "
+            "C++ verifies preserved vs rewritten ranges."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "utterance": {"type": "string"},
+                "keepBars": {"type": "integer", "minimum": 1, "maximum": 32},
+                "play": {"type": "boolean"},
+            },
         },
     },
     {
@@ -941,6 +994,22 @@ def _create_midi_part(arguments: dict[str, Any], request_fn: RequestFn) -> dict[
     raise RuntimeError(message or "create_midi_part failed")
 
 
+def _melody_tool(capability: str, arguments: dict[str, Any], request_fn: RequestFn) -> dict[str, Any]:
+    from prototype.router import PrototypeError, run_capability
+
+    play = arguments.get("play")
+    try:
+        return run_capability(
+            capability,
+            arguments,
+            request_fn,
+            progress=None,
+            play=True if play is None else bool(play),
+        )
+    except PrototypeError as exc:
+        raise RuntimeError(f"{capability} failed ({exc.layer}): {exc}") from exc
+
+
 def _optional_float(arguments: dict[str, Any], key: str) -> float | None:
     if not _present(arguments, key):
         return None
@@ -1163,6 +1232,12 @@ def call_write(name: str, arguments: dict[str, Any] | None, request_fn: RequestF
         return _create_accompaniment(arguments, request_fn)
     if name == "create_midi_part":
         return _create_midi_part(arguments, request_fn)
+    if name == "melody_create":
+        return _melody_tool("melody.create", arguments, request_fn)
+    if name == "melody_simplify":
+        return _melody_tool("melody.simplify", arguments, request_fn)
+    if name == "melody_replace_range":
+        return _melody_tool("melody.replace_range", arguments, request_fn)
     if name == "apply_production_plan":
         return _apply_production_plan(arguments, request_fn)
     if name == "apply_advice":

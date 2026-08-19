@@ -1,6 +1,6 @@
 # Architecture — Phase 0–16 freeze
 
-**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.23.0  
+**Version:** 0.16.0 freeze; implemented surface C++ 0.18.0 / MCP 0.24.0  
 **Checkpoint date:** 2026-08-17  
 **Status:** Phase 0–16 frozen. Do not rewrite completed Phase 0–16. Record new work as later phases, CB milestones, or items in [debt.md](debt.md).
 
@@ -77,7 +77,7 @@ MCP must not contain a second compiler, validator, executor, undo stack, or REAP
 | Command IR | `127.0.0.1:19847` | UTF-8 JSON + newline, max 1 MiB |
 | Agent HTTP | `127.0.0.1:19848` | JSON API + static UI |
 
-The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `create_midi_part`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, and related heavy commands use 20 s.
+The socket is loopback-only. Default executor wait is 5 s; `analyze_source`, `create_accompaniment`, `create_midi_part`, `apply_sound`, `apply_mix`, `apply_effect_automation`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, `run_reascript`, and related heavy commands use 20 s.
 
 Remote Linux MCP must not bind this socket. Windows Tailscale Serve forwards tailnet TCP 19847 to `127.0.0.1:19847`.
 
@@ -113,7 +113,7 @@ Remote Linux MCP must not bind this socket. Windows Tailscale Serve forwards tai
 
 Allowlisted types (`src/commands/types.h`):
 
-**Session / project:** `ping`, `set_tempo`, `get_project_state`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, `undo`, `redo`, `play`, `stop`
+**Session / project:** `ping`, `set_tempo`, `get_project_state`, `get_project_snapshot`, `get_selected_context`, `get_section_context`, `undo`, `redo`, `play`, `stop`, `run_reascript`
 
 **Tracks:** `create_track`, `rename_track`, `delete_track`, `set_track_volume`, `set_track_pan`
 
@@ -247,6 +247,7 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 **Action (Phase 18):** `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement` (`transform_section`), `create_accompaniment`, `undo`, `redo`  
 **Action (CB-00):** `apply_project_settings` (`set_tempo`), `create_track`, `update_track`, `create_section`, `create_chord_progression`  
 **Action (CB-01):** `create_midi_part` (source-free melody/bass/chords/arpeggio/pad/counter_melody, style `dream_pop`)  
+**Action (checkpoint):** `melody_create`, `melody_simplify`, `melody_replace_range` (Music Engine + ReaScript + C++ verify)  
 **Action (CB-02):** `update_section`; authoring ranges on create_section / create_midi_part / create_chord_progression  
 **Action (CB-03):** named-track `target` on write tools; musical context fill when key/mode omitted  
 **Action (CB-04):** `apply_production_plan` (`dream_pop_verse` / `dream_pop_chorus` or an intents array; one `execute_transaction`)  
@@ -257,7 +258,7 @@ E2E mutates the **currently open** project and relies on undo for cleanup. Occur
 
 `create_accompaniment` is source-conditioned drums/bass only. Time signature write, mute/solo write remain unimplemented; tools must report the gap rather than using GUI fallback.
 
-Inventory: `docs/capability-matrix.md`. Action tools compile through Production IR → Command IR → Validator → Executor, or wrap an existing Command IR type with the same validator/executor. Read tools must not mutate REAPER.
+Inventory: `docs/capability-matrix.md`. Most action tools compile through Production IR → Command IR → Validator → Executor. First-sound `melody_*` tools use Music Engine + `run_reascript` (Lua) + C++ verify. Read tools must not mutate REAPER.
 
 The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The default Telegram/Todoist/Obsidian profile (`~/.hermes`) is never patched.
 
@@ -267,8 +268,30 @@ The isolated Hermes profile is `reaper` (`~/.hermes/profiles/reaper`). The defau
 
 Frozen: Phases 0–16 (control path through effect automation).
 
-Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`, CB-02 `update_section` and authoring ranges, CB-03 TargetResolver + musical context, CB-04 production macros (`apply_production_plan`), Phase 19 read-only advisor (`advise_project`), Phase 20 advice apply/verify/undo (`apply_advice`), Phase 21 named logical versions (`capture_project_version` / `restore_project_version`).
+Implemented after the freeze: Project Snapshot (17), thin MCP + Linux Hermes deploy (18), CB-00 MCP semantic wrappers (no C++ rewrite), CB-01 `create_midi_part`, CB-02 `update_section` and authoring ranges, CB-03 TargetResolver + musical context, CB-04 production macros (`apply_production_plan`), Phase 19 read-only advisor (`advise_project`), Phase 20 advice apply/verify/undo (`apply_advice`), Phase 21 named logical versions (`capture_project_version` / `restore_project_version`). Architecture + dogfooding checkpoint (first audible melody via Music Engine + ReaScript + C++ verify) is the current pause point. It is not a numbered phase.
 
 Not started: render/mix analysis (22), mastering (23), DSP graph / JSFX (24–26).
 
 Do not implement those as hidden refactors of Phase 0–16.
+
+---
+
+## 14. First-sound cocktail (checkpoint, not Phase 22)
+
+Phase 0–21 remains the Production IR / Command IR stack. The checkpoint adds a **narrow parallel path** for one conversational melody workflow. It is not a generic router framework.
+
+```text
+Hermes
+  → melody_create / melody_simplify / melody_replace_range
+  → Python music engine (prototype/compose.py)
+  → C++ inspect (get_project_state) + set_tempo
+  → C++ run_reascript (job payload over IPC)
+  → Lua Scripts/reaper_ai/write_midi.lua
+  → C++ verify (get_project_state / get_midi_notes)
+  → C++ play (OnPlayButton / native transport)
+```
+
+C++ does not compose the melody and does not insert those notes on the happy path. ReaScript mutates MIDI. If `run_reascript` is missing (old DLL), Python may fall back to `insert_midi_note` (documented debt). JSFX and OSC are not used.
+
+Canonical dogfood: [docs/first-sound.md](first-sound.md).
+

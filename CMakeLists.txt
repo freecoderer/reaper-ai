@@ -169,13 +169,19 @@ else()
   set(REAPER_USERPLUGINS "$ENV{HOME}/.config/REAPER/UserPlugins")
 endif()
 if(EXISTS "${REAPER_USERPLUGINS}")
+  get_filename_component(REAPER_RESOURCE "${REAPER_USERPLUGINS}" DIRECTORY)
+  set(REAPER_AI_SCRIPTS "${REAPER_RESOURCE}/Scripts/reaper_ai")
   add_custom_command(
     TARGET reaper_production_os
     POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:reaper_production_os>"
       "${REAPER_USERPLUGINS}/$<TARGET_FILE_NAME:reaper_production_os>"
-    COMMENT "Installing reaper_production_os to REAPER UserPlugins"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${REAPER_AI_SCRIPTS}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${CMAKE_SOURCE_DIR}/reascripts/reaper_ai/write_midi.lua"
+      "${REAPER_AI_SCRIPTS}/write_midi.lua"
+    COMMENT "Installing reaper_production_os and ReaScript helpers"
   )
 endif()
 

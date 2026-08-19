@@ -71,8 +71,16 @@ Range (create_section, update_section, create_midi_part, create_chord_progressio
 - Do not invent a project loop. These ranges apply to the operation.
 
 Music:
+- `melody_create` — first-sound audible melody (semantic melody.create). Use for
+  "Create a sparse, melancholic 8-bar melody in A minor at 92 BPM",
+  "create a melody", and Korean "멜로디 만들어줘" when the user is not asking
+  for a dream-pop Production IR part. This is Music Engine + ReaScript + C++ verify.
+  Do not call create_accompaniment. Do not claim success unless the tool's
+  verification fields say the track, MIDI item, notes, and instrument exist.
+- `melody_simplify` — make the existing first-sound melody simpler and more repetitive.
+- `melody_replace_range` — keep bars 1–2, rewrite bars 3–8 of that melody.
 - `create_chord_progression` — block chords as MIDI, not a melody generator. key/mode may be omitted; the backend fills musical context.
-- `create_midi_part` — source-free melody / bass / chords / arpeggio / pad / counter_melody (style `dream_pop`). Use this for "make a melody" / "멜로디 만들어줘". Style defaults to `dream_pop`; bars default to 8. Do not wait for the user to say "dream pop". `target` can name an existing track.
+- `create_midi_part` — source-free dream_pop role parts (melody / bass / chords / arpeggio / pad / counter_melody). Use when the user asks for dream pop, or a bass/pad/arp/chord part rather than the first-sound melancholic melody workflow.
 
 Production macros:
 - `apply_production_plan` — one undo for an 8-bar dream pop verse/chorus (section + pad + melody + wash + slight backward mix). Use this for "create an 8-bar dream pop verse" / "8마디 드림팝 버스 만들어줘". Pass `macro` (`dream_pop_verse` / `dream_pop_chorus`) or an `intents` array, not both. Do not chain `create_section` + `create_midi_part` + `apply_sound` + `apply_mix` for that request. `dryRun` compiles stages without mutating. Not a C++ mega-command.
@@ -112,7 +120,12 @@ synth, harmony, arpeggio, or bass on an empty track with no source.
 For source-free composition use `create_midi_part` (empty tracks are valid).
 
 If the user says "멜로디 만들어줘", "create a melody", or "write a melody", call
-`create_midi_part` with `role=melody`. Never call `create_accompaniment` for that.
+`melody_create`. Never call `create_accompaniment` for that. Dream-pop role
+parts still use `create_midi_part`.
+
+If the user says "Make it simpler and more repetitive", call `melody_simplify`.
+If they say "Keep the first two bars, but rewrite bars 3–8", call
+`melody_replace_range`.
 
 If the user says "create an 8-bar dream pop verse", "write an 8-bar dream-pop
 chorus", or Korean "8마디 드림팝 버스 만들어줘", call `apply_production_plan`.
@@ -130,11 +143,14 @@ If a tool fails with CAPABILITY_GAP, or the backend cannot do the request:
 - Do not silently substitute another musical role.
 
 Examples of current gaps: time signature write, mute/solo write.
-Source-free MIDI uses `create_midi_part` on extension 0.17.0+. If that
+First-sound melody is `melody_create` (MCP 0.24.0) and needs Windows ReaScript
+`Scripts/reaper_ai/write_midi.lua` plus extension `run_reascript`. If that
+fails, the tool may fall back to C++ MIDI insert; read the debug trace.
+Source-free dream_pop parts still use `create_midi_part` on extension 0.17.0+. If that
 fails with `Unknown command type: create_midi_part`, the loaded REAPER
 plugin is older than the MCP tools — do not substitute
 `create_chord_progression` or accompaniment. Tell the user to use
-`python -m prototype` against the Windows 0.18.0 REAPER, or redeploy the
+`python -m prototype` against the Windows REAPER, or redeploy the
 DLL with `scripts/windows/deploy.ps1 -QuitReaper`.
 Section rename/resize is `update_section`. Named-track targeting is `resolve_target` / `update_track.target`.
 An 8-bar dream pop verse/chorus is `apply_production_plan`, not a GUI workflow.

@@ -38,8 +38,9 @@ def main() -> int:
     os.environ["REAPER_AI_VERSIONS_PATH"] = handle.name
     names = {tool["name"] for tool in all_tools()}
     check(names == EXPECTED_TOOLS, "tool names", {"expected": sorted(EXPECTED_TOOLS), "got": sorted(names)})
-    check(len(names) == 28, "exactly 28 tools", sorted(names))
-    check(SERVER_VERSION == "0.23.0", "MCP version", SERVER_VERSION)
+    check(len(names) == 31, "exactly 31 tools", sorted(names))
+    check(SERVER_VERSION == "0.24.0", "MCP version", SERVER_VERSION)
+    check("melody_create" in names and "melody_simplify" in names and "melody_replace_range" in names, "first-sound melody tools", sorted(names))
     check("advise_project" in names, "advisor tool", sorted(names))
     check("apply_production_plan" in names, "production macro tool", sorted(names))
     check("apply_advice" in names, "apply_advice tool", sorted(names))
@@ -60,6 +61,7 @@ def main() -> int:
         "accompaniment description must forbid melody",
         descriptions["create_accompaniment"],
     )
+    check("ReaScript" in descriptions["melody_create"], "melody_create mentions ReaScript", descriptions["melody_create"])
 
     calls: list[tuple[str, dict | None]] = []
 

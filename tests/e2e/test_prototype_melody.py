@@ -99,6 +99,9 @@ def main() -> int:
                 fail("ReaSynth (or a synth) should be on the track", track)
             if not created.get("transport", {}).get("playing") and not (state.get("transport") or {}).get("playing"):
                 fail("transport should be playing after create", {"created": created, "state": state})
+            mutation = (created.get("debug") or {}).get("mutation")
+            if mutation != "reascript":
+                fail("first-sound mutation should be ReaScript", created.get("debug"))
 
             before_simple = notes_from_session(created)
             simplified = run_prototype(SIMPLIFY, request_fn, progress=lambda _: None, play=False)

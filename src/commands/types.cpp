@@ -104,6 +104,8 @@ const char* command_type_name(CommandType type) {
       return "get_selected_context";
     case CommandType::GetSectionContext:
       return "get_section_context";
+    case CommandType::RunReaScript:
+      return "run_reascript";
   }
   return "unknown";
 }
@@ -258,6 +260,9 @@ std::optional<CommandType> command_type_from_name(const std::string& name) {
   }
   if (name == "get_section_context") {
     return CommandType::GetSectionContext;
+  }
+  if (name == "run_reascript") {
+    return CommandType::RunReaScript;
   }
   return std::nullopt;
 }

@@ -63,6 +63,16 @@ Do **not** “clean these up” as a hidden rewrite of working phases. Promote a
 
 36. MCP subset vs Command IR is recorded in `docs/capability-matrix.md`. CB-00 exposed tempo/track/section/chords through semantic MCP tools without changing C++. Remaining B/E items stay there until later CB phases.
 
+## First-sound checkpoint (expected debt)
+
+37. `run_reascript` is allowlisted to `write_midi.lua` only. Not a plugin host.
+38. Melody job/result is a line-oriented text protocol, not JSON, so Lua needs no JSON library.
+39. If the loaded DLL has no `run_reascript`, Python may fall back to C++ `insert_midi_note`. E2E requires the Lua path.
+40. First-sound session sidecar (`prototype_melody.json`) is process-adjacent, not stored in the RPP.
+41. Melancholic/funky phrases are authored templates, not a learned model.
+42. `play` is still not an MCP tool; `melody_create` invokes Command IR `play` internally.
+43. JSFX and OSC are unused. That is intentional for this checkpoint.
+
 ## What is not debt
 
 - Loopback-only IPC.

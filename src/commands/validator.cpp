@@ -27,6 +27,7 @@ constexpr std::size_t kMaxNoteIdBytes = 80;
 constexpr std::size_t kMaxIndexIdBytes = 24;
 constexpr std::size_t kMaxInstructionBytes = 512;
 constexpr std::size_t kMaxPathBytes = 512;
+constexpr std::size_t kMaxJobTextBytes = 100000;
 constexpr std::size_t kMaxQueryBytes = 256;
 constexpr std::size_t kMaxIdentBytes = 512;
 constexpr std::size_t kMaxTransactionCommands = 32;
@@ -964,6 +965,17 @@ DecodeResult validate_command(const Command& command) {
       if (params.occurrence.has_value() &&
           (*params.occurrence != -1 && (*params.occurrence < 1 || *params.occurrence > 32))) {
         return fail(command, "get_section_context.occurrence must be -1 (last) or 1-32.");
+      }
+      return DecodeResult{true, command, {}};
+    }
+    case CommandType::RunReaScript: {
+      const RunReaScriptParams& params = command.run_reascript;
+      const std::string& script = params.script.empty() ? std::string("write_midi.lua") : params.script;
+      if (script != "write_midi.lua") {
+        return fail(command, "run_reascript.script must be write_midi.lua (checkpoint allowlist).");
+      }
+      if (params.job_text.empty() || params.job_text.size() > kMaxJobTextBytes || contains_nul(params.job_text)) {
+        return fail(command, "run_reascript.jobText must be 1-100000 characters without NUL.");
       }
       return DecodeResult{true, command, {}};
     }

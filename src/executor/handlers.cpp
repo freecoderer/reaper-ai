@@ -33,11 +33,16 @@
 #include "transactions/history.h"
 #include "utility/uuid.h"
 #include "utility/version.h"
+#include "extension/api_defs.h"
+#include <reaper_plugin.h>
+#include <reaper_plugin_functions.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -303,6 +308,82 @@ Response handle_create_audio_item(const Command& command) {
     return make_error(command.request_id, kErrorReaperApi, "REAPER did not create the audio item.");
   }
   return make_ok(command.request_id, item_result(*created));
+}
+
+Response handle_run_reascript(const Command& command) {
+  const RunReaScriptParams& params = command.run_reascript;
+  const std::string script_name = params.script.empty() ? std::string("write_midi.lua") : params.script;
+  if (!GetResourcePath || !AddRemoveReaScript || !Main_OnCommand) {
+    return make_error(command.request_id, kErrorReaperApi,
+                     "REAPER ReaScript APIs are unavailable (AddRemoveReaScript / Main_OnCommand).");
+  }
+  const char* resource = GetResourcePath();
+  if (!resource || resource[0] == '\0') {
+    return make_error(command.request_id, kErrorReaperApi, "GetResourcePath returned empty.");
+  }
+  const std::filesystem::path root(resource);
+  const std::filesystem::path script_path = root / "Scripts" / "reaper_ai" / script_name;
+  const std::filesystem::path job_dir = root / "reaper-ai";
+  const std::filesystem::path job_path = job_dir / "melody_job.txt";
+  const std::filesystem::path result_path = job_dir / "melody_result.txt";
+  std::error_code ec;
+  std::filesystem::create_directories(job_dir, ec);
+  if (!std::filesystem::exists(script_path)) {
+    return make_error(command.request_id, kErrorReaperApi,
+                     "ReaScript not installed: " + script_path.string() +
+                         ". Copy reascripts/reaper_ai/write_midi.lua via scripts/windows/deploy.ps1.");
+  }
+  {
+    std::ofstream job(job_path, std::ios::binary | std::ios::trunc);
+    if (!job) {
+      return make_error(command.request_id, kErrorInternal, "Could not write melody job file.");
+    }
+    job << params.job_text;
+    if (!params.job_text.empty() && params.job_text.back() != '\n') {
+      job << '\n';
+    }
+  }
+  std::filesystem::remove(result_path, ec);
+  const std::string job_str = job_path.string();
+  const std::string script_str = script_path.string();
+  if (SetExtState) {
+    SetExtState("reaper_ai", "job_path", job_str.c_str(), false);
+    SetExtState("reaper_ai", "result_path", result_path.string().c_str(), false);
+  }
+  const int cmd_id = AddRemoveReaScript(true, 0, script_str.c_str(), true);
+  if (cmd_id == 0) {
+    return make_error(command.request_id, kErrorReaperApi,
+                     "AddRemoveReaScript failed for " + script_str);
+  }
+  Main_OnCommand(cmd_id, 0);
+  if (UpdateArrange) {
+    UpdateArrange();
+  }
+  std::string result_text;
+  {
+    std::ifstream result(result_path, std::ios::binary);
+    if (result) {
+      result_text.assign((std::istreambuf_iterator<char>(result)), std::istreambuf_iterator<char>());
+    }
+  }
+  if (result_text.empty()) {
+    return make_error(command.request_id, kErrorReaperApi,
+                     "ReaScript ran but wrote no result file. Check Scripts/reaper_ai/write_midi.lua.");
+  }
+  const bool ok = result_text.find("ok=1") != std::string::npos;
+  nlohmann::json payload = {
+      {"ran", true},
+      {"ok", ok},
+      {"commandId", cmd_id},
+      {"script", script_str},
+      {"jobPath", job_str},
+      {"resultPath", result_path.string()},
+      {"resultText", result_text},
+  };
+  if (!ok) {
+    payload["error"] = "ReaScript reported ok=0";
+  }
+  return make_ok(command.request_id, payload);
 }
 
 Response handle_play(const Command& command) {
@@ -2870,6 +2951,8 @@ Response execute_command(const Command& command) {
       return handle_get_selected_context(command);
     case CommandType::GetSectionContext:
       return handle_get_section_context(command);
+    case CommandType::RunReaScript:
+      return handle_run_reascript(command);
     case CommandType::Undo:
       return handle_undo(command);
     case CommandType::Redo:

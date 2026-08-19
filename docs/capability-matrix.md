@@ -1,6 +1,6 @@
 # Capability matrix — Phase 0–16 vs MCP / Hermes
 
-**Version:** 0.18.0 C++ / MCP 0.23.0  
+**Version:** 0.18.0 C++ / MCP 0.24.0  
 **Audit date:** 2026-08-19  
 **Scope:** implemented code, not PLAN/README claims.  
 **CB-00:** MCP exposure of selected existing Command IR. Frozen Phase 0–16 C++ was not rewritten.  
@@ -9,8 +9,9 @@
 **CB-03:** TargetResolver + musical context (`resolve_target`, `resolve_musical_context`). C++ stays 0.18.0.  
 **CB-04:** Production macros (`apply_production_plan`). C++ stays 0.18.0.  
 **Phase 19:** Read-only advisor (`advise_project`). C++ stays 0.18.0.  
-**Phase 20:** Advice → Apply → Verify → Undo (`apply_advice`). C++ stays 0.18.0.
-**Phase 21:** Named logical versions (`capture_project_version` / `restore_project_version`). C++ stays 0.18.0.
+**Phase 20:** Advice → Apply → Verify → Undo (`apply_advice`). C++ stays 0.18.0.  
+**Phase 21:** Named logical versions (`capture_project_version` / `restore_project_version`). C++ stays 0.18.0.  
+**Dogfood checkpoint:** first audible melody via `melody_create` (Music Engine + ReaScript + C++ verify). C++ 0.18.0 + `run_reascript`. MCP 0.24.0. Phase 22 is paused.
 
 Classes:
 
@@ -57,6 +58,7 @@ Do not expose `execute_raw_reaper_api`, `execute_any_command`, or `execute_arbit
 | Source-fit drums / bass | **A** | `create_accompaniment` | `create_accompaniment` | Requires analyzable source |
 | Source-fit keys / harmony / melody | **C** | rejected in C++ accompaniment | rejected in accompaniment MCP | Use CB-01 `create_midi_part` |
 | Source-free MIDI composition | **A** | `create_midi_part` | `create_midi_part` | Roles: melody/bass/chords/arpeggio/pad/counter_melody. Style: `dream_pop` |
+| First-sound conversational melody | **A** | `run_reascript` + inspect | `melody_create` / `melody_simplify` / `melody_replace_range` | Music Engine + Lua; C++ verifies. Not create_midi_part. |
 | Arrangement transforms | **A** | `transform_section` | `apply_arrangement` | Needs an existing section |
 | Mix intents | **A** | `apply_mix` | `apply_mix` | |
 | Sound design intents | **A** | `apply_sound` | `apply_sound` | |
@@ -419,12 +421,41 @@ Confirmed absent from `src/commands/types.h` and planners:
 
 Read: `get_project_snapshot`, `get_selected_context`, `get_section_context`, `analyze_selected_midi`, `analyze_selected_audio`, `resolve_target`, `resolve_musical_context`, `advise_project`, `list_project_versions`, `diff_project_versions`
 
-Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
+Write: `apply_project_settings`, `create_track`, `update_track`, `create_section`, `update_section`, `create_chord_progression`, `create_midi_part`, `melody_create`, `melody_simplify`, `melody_replace_range`, `apply_mix`, `apply_sound`, `apply_effect_automation`, `apply_arrangement`, `create_accompaniment`, `apply_production_plan`, `apply_advice`, `capture_project_version`, `restore_project_version`, `undo`, `redo`
 
-Path for every write:
+Most writes:
 
 ```text
 MCP tool → existing Command IR → Validator → Executor → REAPER
 ```
 
-No second Python REAPER backend. No raw API. Missing capability → error string, never computer-use.
+First-sound melody writes:
+
+```text
+melody_* → Music Engine → run_reascript (Lua MIDI) → C++ inspect/verify → play
+```
+
+C++ `insert_midi_note` is only the fallback if `run_reascript` is missing. No raw API from Hermes. Missing capability → error string, never computer-use.
+
+---
+
+## Layer inventory (dogfood checkpoint)
+
+Classified from implementation, not filenames.
+
+| Layer | Class | Notes |
+|---|---|---|
+| Hermes integration | **Existing and usable** | Isolated `reaper` profile + stdio MCP. First-sound tools: `melody_create` / `melody_simplify` / `melody_replace_range`. |
+| C++ Extension | **Existing and usable** | Inspect, tempo, play/stop, verify, `run_reascript` invoke. Happy-path melody notes are not inserted in C++. |
+| ReaScript | **Existing and usable** (checkpoint) | `reascripts/reaper_ai/write_midi.lua` creates/updates MIDI + ReaSynth. |
+| REAPER Actions | **Existing and usable** (narrow) | Transport play uses `OnPlayButton` (native play). Undo still Command IR. |
+| OSC | **Not currently necessary** | No OSC client/server in this repo. |
+| JSFX | **Not currently necessary** | Recognized for future realtime MIDI/DSP. Not used for first melody. |
+| Music generation | **Existing and usable** (checkpoint) | `prototype/compose.py` procedural melancholic/funky templates. C++ `create_midi_part` remains dream_pop. |
+| IPC | **Existing and usable** | TCP 127.0.0.1:19847 NDJSON. |
+| MIDI manipulation | **Existing and usable** | Lua first-sound; C++ Command IR still used by planners. |
+| Track manipulation | **Existing and usable** | C++ Command IR + Lua ensure-track. |
+| FX/instrument | **Existing and usable** | Lua `TrackFX_AddByName(ReaSynth)`; C++ `insert_fx` fallback. |
+| Transport control | **Existing but incomplete** | C++ `play`/`stop` exist; not standalone MCP tools. Used internally after melody_create. |
+| Project inspection | **Existing and usable** | `get_project_state` / snapshot. |
+| Verification | **Existing and usable** (checkpoint) | `prototype/verify.py` after mutation; fails closed. |

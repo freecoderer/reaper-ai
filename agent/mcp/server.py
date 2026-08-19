@@ -15,7 +15,7 @@ from agent.mcp.reaper_client import ReaperConfigError, request
 from agent.mcp.tools_read import READ_TOOLS, call_read
 from agent.mcp.tools_write import WRITE_TOOLS, call_write
 
-SERVER_VERSION = "0.23.0"
+SERVER_VERSION = "0.24.0"
 READ_NAMES = {tool["name"] for tool in READ_TOOLS}
 WRITE_NAMES = {tool["name"] for tool in WRITE_TOOLS}
 INSTRUCTIONS = (
@@ -23,8 +23,9 @@ INSTRUCTIONS = (
     "Read-only tools must never mutate. Action tools compile through "
     "existing Command IR. apply_project_settings changes tempo only. "
     "create_accompaniment is source-conditioned drums/bass, not general MIDI. "
-    "create_midi_part is source-free melody/bass/chords/arpeggio/pad/counter_melody "
-    "(style dream_pop). '멜로디 만들어줘' / 'make a melody' must call create_midi_part, "
+    "create_midi_part is source-free dream_pop role parts. "
+    "First-sound conversational melody uses melody_create / melody_simplify / "
+    "melody_replace_range. 'create a melody' without dream pop calls melody_create, "
     "not create_accompaniment. update_section renames/resizes sections. "
     "Range fields: startBar+endBar, lastBars, useSelection, sectionName/sectionType. "
     "resolve_target maps '두 번째 asdf' / 'chorus guitar' / 'last synth' to trackId; "
